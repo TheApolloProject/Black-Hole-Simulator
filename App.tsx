@@ -5,6 +5,7 @@ import TopTelemetryBar from './components/TopTelemetryBar';
 import BodyInspector from './components/BodyInspector';
 import PlaybackDock from './components/PlaybackDock';
 import MilkyWayInspector from './components/MilkyWayInspector';
+import PlanetarySkyView from './components/PlanetarySkyView';
 import { MappedExoplanet, MappedStarSystem } from './utils/milkyWayCatalog';
 import { MilkyWayHitResult } from './utils/milkyWayRenderer';
 import {
@@ -172,6 +173,10 @@ const App: React.FC = () => {
   const [selectedNebula, setSelectedNebula] = useState<MappedNebula | null>(null);
   const [nebulaSpectralMode, setNebulaSpectralMode] = useState<NebulaSpectralMode>('optical');
   const [selectedLandmark, setSelectedLandmark] = useState<ExtragalacticLandmark | null>(null);
+  const [visitedPlanetSky, setVisitedPlanetSky] = useState<{
+    system: MappedStarSystem;
+    planet: MappedExoplanet;
+  } | null>(null);
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
@@ -760,6 +765,7 @@ const App: React.FC = () => {
             nebulaSpectralMode={nebulaSpectralMode}
             onChangeNebulaSpectralMode={setNebulaSpectralMode}
             onSelectPlanet={setSelectedMwPlanet}
+            onVisitPlanetSky={(sys, pl) => setVisitedPlanetSky({ system: sys, planet: pl })}
             onZoomToSystem={handleJumpToMilkyWaySystem}
             onZoomToNebula={handleJumpToNebula}
             onZoomToLandmark={handleJumpToLandmark}
@@ -842,6 +848,15 @@ const App: React.FC = () => {
         isExpanded={isSidebarExpanded}
         toggleExpand={() => setIsSidebarExpanded(prev => !prev)}
       />
+
+      {/* Full-Screen First-Person Planetary Sky Observatory ("Visit Planet") */}
+      {visitedPlanetSky && (
+        <PlanetarySkyView
+          system={visitedPlanetSky.system}
+          planet={visitedPlanetSky.planet}
+          onExit={() => setVisitedPlanetSky(null)}
+        />
+      )}
     </div>
   );
 };

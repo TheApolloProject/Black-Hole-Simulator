@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Globe, Orbit, Sparkles, Telescope, X } from 'lucide-react';
+import { Compass, Eye, Globe, Orbit, Sparkles, Telescope, X } from 'lucide-react';
 import {
   MILKY_WAY_LY_PER_UNIT,
   MappedExoplanet,
@@ -22,6 +22,7 @@ interface MilkyWayInspectorProps {
   nebulaSpectralMode: NebulaSpectralMode;
   onChangeNebulaSpectralMode: (mode: NebulaSpectralMode) => void;
   onSelectPlanet: (planet: MappedExoplanet | null) => void;
+  onVisitPlanetSky: (system: MappedStarSystem, planet: MappedExoplanet) => void;
   onZoomToSystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
   onZoomToNebula: (nebula: MappedNebula) => void;
   onZoomToLandmark: (landmark: ExtragalacticLandmark) => void;
@@ -83,6 +84,7 @@ const MilkyWayInspector: React.FC<MilkyWayInspectorProps> = ({
   nebulaSpectralMode,
   onChangeNebulaSpectralMode,
   onSelectPlanet,
+  onVisitPlanetSky,
   onZoomToSystem,
   onZoomToNebula,
   onZoomToLandmark,
@@ -425,6 +427,13 @@ const MilkyWayInspector: React.FC<MilkyWayInspectorProps> = ({
                 <span className="text-slate-300 font-semibold">Survey / Mission:</span>{' '}
                 {selectedPlanet.discoveryMission}
               </div>
+
+              <button
+                onClick={() => onVisitPlanetSky(selectedSystem, selectedPlanet)}
+                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition shadow-lg shadow-cyan-950/60"
+              >
+                <Eye size={14} /> Visit {selectedPlanet.name} Sky (360° Live View)
+              </button>
             </div>
           ) : (
             <div className="mt-3 space-y-2.5 text-xs">
