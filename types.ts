@@ -87,6 +87,8 @@ export interface SimulationConfig {
   galaxyRotationSpeed: number;
   renderMode: 'full' | 'wireframe' | 'simple';
   isPaused: boolean;
+  milkyWayMode: boolean;
+  showMilkyWayOverlays: boolean;
 }
 
 export type OrbitalState = 'BOUND' | 'HYPERBOLIC' | 'INSPIRAL';

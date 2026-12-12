@@ -1,4 +1,7 @@
 import { Vector2 } from '../types';
+import { getMilkyWayAssets } from './milkyWayRenderer';
+
+export const MILKY_WAY_BACKGROUND_POS: Vector2 = { x: -820, y: 620 };
 
 export type SpectralClass = 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
 export type HubbleType = 'Sc' | 'SBb' | 'Sb' | 'E2';
@@ -499,6 +502,7 @@ export const generateDeepSkyCatalog = (): DeepSkyCatalog => {
     { id: 'gal-ngc1300', name: 'NGC 1300 · SBb', type: 'SBb', x: 510, y: 235, radius: 128, tilt: 0.52, incl: 0.66, arms: 2, twist: 2.8, dir: -1 },
     { id: 'gal-m31', name: 'M31-class · Sb', type: 'Sb', x: 440, y: -290, radius: 146, tilt: -0.65, incl: 0.34, arms: 2, twist: 3.4, dir: 1 },
     { id: 'gal-m87', name: 'M87-class · E2', type: 'E2', x: -520, y: 285, radius: 102, tilt: 0.28, incl: 0.76, arms: 2, twist: 2.0, dir: 1 },
+    { id: 'gal-milky-way', name: 'Milky Way · SBbc (Interactive)', type: 'SBb', x: MILKY_WAY_BACKGROUND_POS.x, y: MILKY_WAY_BACKGROUND_POS.y, radius: 155, tilt: 0.0, incl: 0.96, arms: 2, twist: 2.8, dir: 1 },
 
     // Mid-field ring (~1,400–3,200 units)
     { id: 'gal-ngc628', name: 'NGC 628 · Sc', type: 'Sc', x: -1850, y: -1150, radius: 185, tilt: 0.85, incl: 0.86, arms: 3, twist: 3.2, dir: 1 },
@@ -535,7 +539,7 @@ export const generateDeepSkyCatalog = (): DeepSkyCatalog => {
       spec.arms,
       spec.twist,
       spec.dir,
-      sharedTextures[spec.type],
+      spec.id === 'gal-milky-way' ? getMilkyWayAssets().texture : sharedTextures[spec.type],
       rng
     )
   );

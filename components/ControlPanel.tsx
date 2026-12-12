@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Settings, Play, Pause, RefreshCw, PlusCircle, Grid3X3, Eye, Globe, Sun, Rocket, ChevronsUp, Compass, Clock, RotateCw, Disc, Tag, CircleDot, Maximize2, Navigation, Sparkles, Orbit, Save, FolderOpen, Trash2 } from 'lucide-react';
+import { Settings, Play, Pause, RefreshCw, PlusCircle, Grid3X3, Eye, Globe, Sun, Rocket, ChevronsUp, Compass, Clock, RotateCw, Disc, Tag, CircleDot, Maximize2, Navigation, Sparkles, Orbit, Save, FolderOpen, Trash2, Telescope } from 'lucide-react';
 import { BlackHolePresetKey, PlanetarySystemKey, QualityTier, SimulationConfig, ViewportState } from '../types';
 import { PLANET_PRESETS, PlanetPresetKey, STAR_PRESETS, StarPresetKey, PLANETARY_SYSTEM_PRESETS, BLACK_HOLE_PRESETS } from '../constants';
 import { SavedCustomScenario } from '../utils/storage';
+import { MAPPED_MILKY_WAY_SYSTEMS, MappedStarSystem } from '../utils/milkyWayCatalog';
 
 interface ControlPanelProps {
   config: SimulationConfig;
@@ -16,6 +17,8 @@ interface ControlPanelProps {
   onSpawnSystem: (key: PlanetarySystemKey, replaceExisting: boolean) => void;
   onSpawnBlackHole: (key: BlackHolePresetKey) => void;
   onSetCentralBlackHole: (key: BlackHolePresetKey) => void;
+  onToggleMilkyWay: () => void;
+  onJumpToMilkyWaySystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
   savedScenarios: SavedCustomScenario[];
   onSaveCustomScenario: (name: string) => void;
   onLoadCustomScenario: (scenario: SavedCustomScenario) => void;
@@ -38,6 +41,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onSpawnSystem,
   onSpawnBlackHole,
   onSetCentralBlackHole,
+  onToggleMilkyWay,
+  onJumpToMilkyWaySystem,
   savedScenarios,
   onSaveCustomScenario,
   onLoadCustomScenario,
@@ -79,6 +84,75 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
             
+            {/* Milky Way Galaxy Observatory (SBbc · Mapped-Only Multi-Scale Zoom) */}
+            <div className="space-y-2.5 bg-gradient-to-br from-cyan-950/50 to-indigo-950/40 p-3.5 rounded-xl border border-cyan-500/30">
+              <div className="flex items-center justify-between">
+                <label className="text-xs uppercase tracking-wider text-cyan-300 font-semibold flex items-center gap-1.5">
+                  <Telescope size={14} /> Milky Way Galaxy
+                </label>
+                <span className="text-[9px] font-mono text-cyan-200/80 bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-500/30">
+                  SBbc · 105.7 kly
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                Explore our scientifically mapped galaxy (Gaia DR3 / NASA Exoplanet Archive) and zoom into confirmed star &amp; planetary systems.
+              </p>
+              <button
+                onClick={onToggleMilkyWay}
+                className={`w-full py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                  config.milkyWayMode
+                    ? 'bg-rose-600/85 hover:bg-rose-500 text-white'
+                    : 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-lg shadow-cyan-950/60'
+                }`}
+              >
+                <Telescope size={14} />
+                {config.milkyWayMode ? 'Exit Milky Way → Black Hole Sandbox' : 'Spawn Milky Way Galaxy'}
+              </button>
+
+              {config.milkyWayMode && (
+                <div className="pt-2 border-t border-cyan-500/20 space-y-2">
+                  <div className="flex items-center justify-between text-xs text-slate-300">
+                    <span>Arms, Beacons &amp; Survey Zones</span>
+                    <input
+                      type="checkbox"
+                      checked={config.showMilkyWayOverlays}
+                      onChange={e => updateConfig('showMilkyWayOverlays', e.target.checked)}
+                      className="rounded bg-slate-800 border-slate-600 text-cyan-500 focus:ring-0"
+                    />
+                  </div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-300/90 pt-1">
+                    Galactic Navigator (Mapped Systems)
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                    {MAPPED_MILKY_WAY_SYSTEMS.map(sys => (
+                      <button
+                        key={sys.id}
+                        onClick={() => onJumpToMilkyWaySystem(sys, sys.hasConfirmedPlanets)}
+                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-left transition"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: sys.starColor }}
+                          />
+                          <span className="text-[11px] text-slate-200 truncate">{sys.name}</span>
+                        </div>
+                        <span
+                          className={`text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded ${
+                            sys.hasConfirmedPlanets
+                              ? 'bg-cyan-500/20 text-cyan-300'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {sys.hasConfirmedPlanets ? `${sys.planets.length}P` : 'Star'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Playback */}
             <div className="space-y-3">
               <label className="text-xs uppercase tracking-wider text-gray-400 font-semibold">Playback</label>

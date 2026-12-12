@@ -31,6 +31,14 @@ import {
 import { getCelestialTexture, disposeCelestialTextures } from '../utils/celestialTextures';
 import { calculateLensingFast, getLensedPositionFast } from '../utils/physicsLut';
 import { TrailRingPool } from '../utils/trailPool';
+import {
+  renderMilkyWayLayer,
+  disposeMilkyWayAssets,
+  hitTestMilkyWay,
+  findNearestMappedSystem,
+  MilkyWayHitResult,
+} from '../utils/milkyWayRenderer';
+import { isInZoneOfAvoidance } from '../utils/milkyWayCatalog';
 
 // LUT-accelerated gravitational lensing (Float32Array precomputed deflection & magnification)
 const calculateLensing = calculateLensingFast;
@@ -52,6 +60,12 @@ interface BlackHoleCanvasProps {
   onQualityUpdate?: (tier: 'high' | 'balanced' | 'performance') => void;
   onBlackHoleMerger?: (addedMass: number, mergedName: string) => void;
   onStellarCollision?: (event: StellarCollisionEventInfo) => void;
+  selectedMilkyWaySystemId?: string | null;
+  selectedMilkyWayPlanetId?: string | null;
+  onSelectMilkyWayTarget?: (hit: MilkyWayHitResult | null) => void;
+  onMilkyWayZoomBoundary?: (message: string) => void;
+  onEnterMilkyWay?: () => void;
+  onExitMilkyWayToBackground?: () => void;
 }
 
 interface AccretionFilament {
@@ -121,6 +135,12 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   onQualityUpdate,
   onBlackHoleMerger,
   onStellarCollision,
+  selectedMilkyWaySystemId = null,
+  selectedMilkyWayPlanetId = null,
+  onSelectMilkyWayTarget,
+  onMilkyWayZoomBoundary,
+  onEnterMilkyWay,
+  onExitMilkyWayToBackground,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -137,6 +157,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
   const diskAngleRef = useRef(0);
   const galaxyRotationAccumulator = useRef(0);
+  const milkyWayTimeRef = useRef(0);
+  const lastBoundaryToastRef = useRef(0);
   const lastFrameTimeRef = useRef(0);
   const physicsAccumulatorRef = useRef(0);
   const lastTelemetrySyncRef = useRef(0);
@@ -148,11 +170,15 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const viewportRef = useRef(viewport);
   const selectedIdRef = useRef(selectedObjectId);
   const isTrackingRef = useRef(isTrackingSelected);
+  const selectedMwSystemRef = useRef(selectedMilkyWaySystemId);
+  const selectedMwPlanetRef = useRef(selectedMilkyWayPlanetId);
 
   configRef.current = config;
   viewportRef.current = viewport;
   selectedIdRef.current = selectedObjectId;
   isTrackingRef.current = isTrackingSelected;
+  selectedMwSystemRef.current = selectedMilkyWaySystemId;
+  selectedMwPlanetRef.current = selectedMilkyWayPlanetId;
 
   // Sync external mutations (spawn, scenario switch, burn, remove, reset) immediately into simulation ref
   useEffect(() => {
@@ -166,6 +192,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     return () => {
       trailPoolRef.current.clear();
       disposeCelestialTextures();
+      disposeMilkyWayAssets();
       if (deepSkyRef.current) {
         (Object.values(deepSkyRef.current.starSprites) as HTMLCanvasElement[]).forEach(c => {
           c.width = 0;
@@ -262,7 +289,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const stepSimulationFixed = useCallback(
     (fixedDt: number) => {
       const cfg = configRef.current;
-      if (cfg.isPaused) return;
+      if (cfg.isPaused || cfg.milkyWayMode) return;
 
       const baseDt = fixedDt * cfg.timeScale;
       const rs = getSchwarzschildRadius(cfg.blackHoleMass);
@@ -878,6 +905,9 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
       if (!cfg.isPaused) {
         galaxyRotationAccumulator.current += frameDt * cfg.galaxyRotationSpeed * 0.2;
         diskAngleRef.current += frameDt * cfg.timeScale * 0.85;
+        if (cfg.milkyWayMode) {
+          milkyWayTimeRef.current += frameDt * cfg.timeScale;
+        }
       }
 
       const cos = Math.cos(vp.rotation);
@@ -986,7 +1016,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           }
         };
 
-        const renderSecondaryStars = cfg.showLensing && quality !== 'performance';
+        const useLensing = cfg.showLensing && !cfg.milkyWayMode;
+        const renderSecondaryStars = useLensing && quality !== 'performance';
         for (let i = 0; i < catalog.stars.length; i++) {
           const star = catalog.stars[i];
           // Fast world-bounds reject before expensive lensing square roots
@@ -996,13 +1027,40 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           ) {
             continue;
           }
-          const lensing = calculateLensing(star.pos, cfg.blackHoleMass, cfg.showLensing);
+          const lensing = calculateLensing(star.pos, cfg.blackHoleMass, useLensing);
           drawSpectralStar(lensing.pos, lensing.mag, star);
           if (renderSecondaryStars && lensing.pos2 && lensing.mag2 > 0.1) {
             drawSpectralStar(lensing.pos2, lensing.mag2, star);
           }
         }
         ctx.globalAlpha = 1.0;
+
+        // Milky Way Observatory Mode: render scientific SBbc galaxy + mapped-only stars & confirmed exoplanets
+        if (cfg.milkyWayMode) {
+          renderMilkyWayLayer(
+            ctx,
+            w,
+            h,
+            vp.zoom,
+            milkyWayTimeRef.current,
+            cfg.showMilkyWayOverlays,
+            cfg.showLabels,
+            selectedMwSystemRef.current,
+            selectedMwPlanetRef.current,
+            toScreen
+          );
+          ctx.restore();
+          fpsFrameCount.current += 1;
+          const nowMsMw = performance.now();
+          if (nowMsMw - fpsLastReport.current >= 500) {
+            onFpsUpdate?.(
+              Math.round((fpsFrameCount.current * 1000) / (nowMsMw - fpsLastReport.current))
+            );
+            fpsFrameCount.current = 0;
+            fpsLastReport.current = nowMsMw;
+          }
+          return;
+        }
 
         // 1b. Photorealistic Hubble-Classified Galaxies + Deep-Zoom Individual Star Resolution
         const renderGalaxyContinuum = (
@@ -2152,7 +2210,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     pointerDownPos.current = { x: mx, y: my };
     didDrag.current = false;
 
-    const shouldLaunch = config.interactionMode === 'launch' || e.shiftKey;
+    const shouldLaunch = !config.milkyWayMode && (config.interactionMode === 'launch' || e.shiftKey);
     if (shouldLaunch) {
       const startWorld = screenToWorld(mx, my);
       const vel = { x: 0, y: 0 };
@@ -2234,12 +2292,29 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
       return;
     }
 
-    if (isPanning.current && !didDrag.current && canvasRef.current) {
+    if (isPanning.current && !didDrag.current && canvasRef.current && containerRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      const clickedId = findBodyAtScreenPos(mx, my);
-      onSelectObject(clickedId);
+      if (config.milkyWayMode) {
+        const cw = containerRef.current.clientWidth;
+        const ch = containerRef.current.clientHeight;
+        const cos = Math.cos(viewport.rotation);
+        const sin = Math.sin(viewport.rotation);
+        const toScreenClick = (v: Vector2) => {
+          const rx = v.x + viewport.offset.x;
+          const ry = v.y + viewport.offset.y;
+          return {
+            x: cw / 2 + (rx * cos - ry * sin) * viewport.zoom,
+            y: ch / 2 + (rx * sin + ry * cos) * viewport.zoom,
+          };
+        };
+        const hit = hitTestMilkyWay(mx, my, viewport.zoom, milkyWayTimeRef.current, toScreenClick);
+        onSelectMilkyWayTarget?.(hit);
+      } else {
+        const clickedId = findBodyAtScreenPos(mx, my);
+        onSelectObject(clickedId);
+      }
     }
     isPanning.current = false;
   };
@@ -2258,9 +2333,74 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     const my = e.clientY - rect.top;
     const worldBefore = screenToWorld(mx, my);
 
-    // Smooth logarithmic zoom-to-cursor up to 32x so users can fly straight into a galaxy
+    // Smooth logarithmic zoom-to-cursor
     const zoomFactor = Math.exp(-e.deltaY * 0.0014);
-    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewport.zoom * zoomFactor));
+    let nextZoom: number;
+
+    if (config.milkyWayMode) {
+      const requestedZoom = viewport.zoom * zoomFactor;
+      const UNMAPPED_ZOOM_CEILING = 85;
+      const MAPPED_PLANETARY_MAX_ZOOM = 1600;
+      const MIN_MW_ZOOM = 0.145;
+
+      // Seamless zoom-out transition: zooming past full Milky Way returns to the deep-sky field with Milky Way visible in background
+      if (e.deltaY > 0 && requestedZoom < MIN_MW_ZOOM) {
+        onExitMilkyWayToBackground?.();
+        return;
+      }
+
+      if (requestedZoom > UNMAPPED_ZOOM_CEILING) {
+        // Strict Mapped-Only Zoom Boundary: allow planetary-scale zoom ONLY near a mapped star system with confirmed planets
+        const nearestCursor = findNearestMappedSystem(worldBefore);
+        const camCenter = { x: -viewport.offset.x, y: -viewport.offset.y };
+        const nearestCenter = findNearestMappedSystem(camCenter);
+        const activeNearest =
+          nearestCursor.dist <= nearestCenter.dist ? nearestCursor : nearestCenter;
+
+        if (activeNearest.dist <= 9.5 && activeNearest.system.hasConfirmedPlanets) {
+          nextZoom = Math.min(MAPPED_PLANETARY_MAX_ZOOM, requestedZoom);
+        } else {
+          nextZoom = UNMAPPED_ZOOM_CEILING;
+          const nowMs = performance.now();
+          if (e.deltaY < 0 && nowMs - lastBoundaryToastRef.current > 2400) {
+            lastBoundaryToastRef.current = nowMs;
+            if (isInZoneOfAvoidance(worldBefore.x, worldBefore.y)) {
+              onMilkyWayZoomBoundary?.(
+                'Zone of Avoidance — Dust-obscured far side behind Galactic Bulge (no planetary survey data).'
+              );
+            } else if (activeNearest.dist <= 12 && !activeNearest.system.hasConfirmedPlanets) {
+              onMilkyWayZoomBoundary?.(
+                `${activeNearest.system.name} — Mapped star with no confirmed orbiting planets in current survey catalogs.`
+              );
+            } else {
+              onMilkyWayZoomBoundary?.(
+                'Unmapped Galactic Sector — Planetary zoom is restricted to mapped systems with confirmed survey data.'
+              );
+            }
+          }
+        }
+      } else {
+        nextZoom = Math.max(MIN_MW_ZOOM, requestedZoom);
+      }
+    } else {
+      nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewport.zoom * zoomFactor));
+
+      // Seamless zoom-in transition: scrolling deeply into the background Milky Way re-enters Milky Way Observatory mode
+      if (e.deltaY < 0 && nextZoom >= 4.2 && deepSkyRef.current) {
+        const mwBg = deepSkyRef.current.galaxies.find(g => g.id === 'gal-milky-way');
+        if (mwBg) {
+          const lensedMw = getLensedPosition(
+            mwBg.center,
+            config.blackHoleMass,
+            config.showLensing
+          );
+          if (Math.hypot(worldBefore.x - lensedMw.x, worldBefore.y - lensedMw.y) <= mwBg.radius * 0.92) {
+            onEnterMilkyWay?.();
+            return;
+          }
+        }
+      }
+    }
 
     const cx = containerRef.current.clientWidth / 2;
     const cy = containerRef.current.clientHeight / 2;
@@ -2281,12 +2421,40 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     }));
   };
 
-  // Double-click any deep-sky galaxy to zoom right into it and resolve its individual stars
+  // Double-click any deep-sky galaxy (or mapped Milky Way star system) to zoom right into it
   const handleDoubleClick = (e: React.MouseEvent) => {
-    if (!canvasRef.current || !deepSkyRef.current) return;
+    if (!canvasRef.current || !containerRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
+
+    if (config.milkyWayMode) {
+      const cw = containerRef.current.clientWidth;
+      const ch = containerRef.current.clientHeight;
+      const cos = Math.cos(viewport.rotation);
+      const sin = Math.sin(viewport.rotation);
+      const toScreenDbl = (v: Vector2) => {
+        const rx = v.x + viewport.offset.x;
+        const ry = v.y + viewport.offset.y;
+        return {
+          x: cw / 2 + (rx * cos - ry * sin) * viewport.zoom,
+          y: ch / 2 + (rx * sin + ry * cos) * viewport.zoom,
+        };
+      };
+      const hit = hitTestMilkyWay(mx, my, viewport.zoom, milkyWayTimeRef.current, toScreenDbl);
+      if (hit) {
+        onSelectMilkyWayTarget?.(hit);
+        const sys = hit.system;
+        setViewport(prev => ({
+          ...prev,
+          offset: { x: -sys.pos.x, y: -sys.pos.y },
+          zoom: sys.hasConfirmedPlanets ? Math.max(prev.zoom, 230) : Math.max(prev.zoom, 42),
+        }));
+      }
+      return;
+    }
+
+    if (!deepSkyRef.current) return;
     const clickWorld = screenToWorld(mx, my);
 
     for (const galaxy of deepSkyRef.current.galaxies) {
@@ -2296,6 +2464,10 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
         config.showLensing
       );
       if (Math.hypot(clickWorld.x - lensedCenter.x, clickWorld.y - lensedCenter.y) <= galaxy.radius) {
+        if (galaxy.id === 'gal-milky-way') {
+          onEnterMilkyWay?.();
+          return;
+        }
         onStopTracking();
         setViewport(prev => ({
           ...prev,

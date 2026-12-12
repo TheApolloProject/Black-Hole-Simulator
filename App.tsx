@@ -4,6 +4,10 @@ import ControlPanel from './components/ControlPanel';
 import TopTelemetryBar from './components/TopTelemetryBar';
 import BodyInspector from './components/BodyInspector';
 import PlaybackDock from './components/PlaybackDock';
+import MilkyWayInspector from './components/MilkyWayInspector';
+import { MappedExoplanet, MappedStarSystem } from './utils/milkyWayCatalog';
+import { MilkyWayHitResult } from './utils/milkyWayRenderer';
+import { MILKY_WAY_BACKGROUND_POS } from './utils/deepSky';
 import {
   BlackHolePresetKey,
   SimulationConfig,
@@ -121,6 +125,8 @@ const App: React.FC = () => {
     galaxyRotationSpeed: 0.2,
     renderMode: 'full',
     isPaused: false,
+    milkyWayMode: false,
+    showMilkyWayOverlays: true,
     ...loadUserPreferences(),
   }));
 
@@ -156,6 +162,9 @@ const App: React.FC = () => {
   const [centralBlackHoleName, setCentralBlackHoleName] = useState('Event Horizon');
   const [mergerBanner, setMergerBanner] = useState<string | null>(null);
   const [stellarBanner, setStellarBanner] = useState<StellarCollisionEventInfo | null>(null);
+  const [selectedMwSystem, setSelectedMwSystem] = useState<MappedStarSystem | null>(null);
+  const [selectedMwPlanet, setSelectedMwPlanet] = useState<MappedExoplanet | null>(null);
+  const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
 
@@ -196,6 +205,8 @@ const App: React.FC = () => {
     setActiveScenario(scenarioId);
     mutateObjects(cloneScenarioObjects(scenarioId));
     setSelectedObjectId(null);
+    setSelectedMwSystem(null);
+    setSelectedMwPlanet(null);
     setIsTrackingSelected(false);
     setViewport({ offset: { x: 0, y: 0 }, zoom: scenario.zoom, rotation: 0 });
     setConfig(prev => ({
@@ -203,6 +214,7 @@ const App: React.FC = () => {
       blackHoleMass: scenario.blackHoleMass,
       timeScale: scenario.timeScale,
       isPaused: false,
+      milkyWayMode: false,
     }));
   }, [mutateObjects]);
 
@@ -214,10 +226,10 @@ const App: React.FC = () => {
     setIsTrackingSelected(false);
     setViewport({
       offset: { x: 0, y: 0 },
-      zoom: SCENARIOS[activeScenario].zoom,
+      zoom: config.milkyWayMode ? 0.23 : SCENARIOS[activeScenario].zoom,
       rotation: 0,
     });
-  }, [activeScenario]);
+  }, [activeScenario, config.milkyWayMode]);
 
   const handleSelectObject = useCallback((id: string | null) => {
     setSelectedObjectId(id);
@@ -474,6 +486,71 @@ const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [stellarBanner]);
 
+  useEffect(() => {
+    if (!mwBoundaryNotice) return;
+    const timer = window.setTimeout(() => setMwBoundaryNotice(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [mwBoundaryNotice]);
+
+  const handleEnterMilkyWay = useCallback(() => {
+    setSelectedObjectId(null);
+    setIsTrackingSelected(false);
+    setSelectedMwSystem(null);
+    setSelectedMwPlanet(null);
+    setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
+    setConfig(prev => ({ ...prev, milkyWayMode: true, isPaused: false }));
+  }, []);
+
+  const handleExitMilkyWayToBackground = useCallback(() => {
+    setSelectedMwSystem(null);
+    setSelectedMwPlanet(null);
+    setViewport({
+      offset: { x: -MILKY_WAY_BACKGROUND_POS.x, y: -MILKY_WAY_BACKGROUND_POS.y },
+      zoom: 1.55,
+      rotation: 0,
+    });
+    setConfig(prev => ({ ...prev, milkyWayMode: false }));
+  }, []);
+
+  const handleToggleMilkyWay = useCallback(() => {
+    if (config.milkyWayMode) {
+      handleExitMilkyWayToBackground();
+    } else {
+      handleEnterMilkyWay();
+    }
+  }, [config.milkyWayMode, handleEnterMilkyWay, handleExitMilkyWayToBackground]);
+
+  const handleJumpToMilkyWaySystem = useCallback(
+    (system: MappedStarSystem, planetaryScale: boolean) => {
+      setSelectedMwSystem(system);
+      setSelectedMwPlanet(null);
+      setViewport({
+        offset: { x: -system.pos.x, y: -system.pos.y },
+        zoom: planetaryScale && system.hasConfirmedPlanets ? 225 : 42,
+        rotation: 0,
+      });
+    },
+    []
+  );
+
+  const handleResetGalacticView = useCallback(() => {
+    setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
+  }, []);
+
+  const handleSelectMilkyWayTarget = useCallback((hit: MilkyWayHitResult | null) => {
+    if (!hit) {
+      setSelectedMwSystem(null);
+      setSelectedMwPlanet(null);
+      return;
+    }
+    setSelectedMwSystem(hit.system);
+    setSelectedMwPlanet(hit.kind === 'planet' ? hit.planet ?? null : null);
+  }, []);
+
+  const handleMilkyWayZoomBoundary = useCallback((message: string) => {
+    setMwBoundaryNotice(message);
+  }, []);
+
   const handleBlackHoleMerger = useCallback((addedMass: number, mergedName: string) => {
     setConfig(prev => ({
       ...prev,
@@ -576,7 +653,20 @@ const App: React.FC = () => {
           onQualityUpdate={setResolvedQuality}
           onBlackHoleMerger={handleBlackHoleMerger}
           onStellarCollision={handleStellarCollision}
+          selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
+          selectedMilkyWayPlanetId={selectedMwPlanet?.id ?? null}
+          onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
+          onMilkyWayZoomBoundary={handleMilkyWayZoomBoundary}
+          onEnterMilkyWay={handleEnterMilkyWay}
+          onExitMilkyWayToBackground={handleExitMilkyWayToBackground}
         />
+
+        {/* Mapped-Only Zoom Boundary Scientific Notice */}
+        {mwBoundaryNotice && config.milkyWayMode && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none bg-amber-950/92 border border-amber-400/60 text-amber-100 px-4 py-2 rounded-xl text-[11px] font-mono shadow-2xl backdrop-blur-xl max-w-xl text-center">
+            ⚑ {mwBoundaryNotice}
+          </div>
+        )}
 
         {/* Gravitational-Wave Merger Toast */}
         {mergerBanner && (
@@ -618,17 +708,33 @@ const App: React.FC = () => {
           toggleSidebar={() => setIsSidebarExpanded(prev => !prev)}
         />
 
-        {/* Selected Body Scientific Inspector */}
-        <BodyInspector
-          body={selectedBody}
-          blackHoleMass={config.blackHoleMass}
-          enableTimeDilation={config.enableTimeDilation}
-          isTracking={isTrackingSelected}
-          onToggleTracking={() => setIsTrackingSelected(prev => !prev)}
-          onBurn={handleBurnBody}
-          onRemove={handleRemoveBody}
-          onClose={() => handleSelectObject(null)}
-        />
+        {/* Selected Body Scientific Inspector (or Milky Way Observatory HUD) */}
+        {config.milkyWayMode ? (
+          <MilkyWayInspector
+            zoom={viewport.zoom}
+            selectedSystem={selectedMwSystem}
+            selectedPlanet={selectedMwPlanet}
+            onSelectPlanet={setSelectedMwPlanet}
+            onZoomToSystem={handleJumpToMilkyWaySystem}
+            onResetGalacticView={handleResetGalacticView}
+            onExitMilkyWay={handleToggleMilkyWay}
+            onCloseInspector={() => {
+              setSelectedMwSystem(null);
+              setSelectedMwPlanet(null);
+            }}
+          />
+        ) : (
+          <BodyInspector
+            body={selectedBody}
+            blackHoleMass={config.blackHoleMass}
+            enableTimeDilation={config.enableTimeDilation}
+            isTracking={isTrackingSelected}
+            onToggleTracking={() => setIsTrackingSelected(prev => !prev)}
+            onBurn={handleBurnBody}
+            onRemove={handleRemoveBody}
+            onClose={() => handleSelectObject(null)}
+          />
+        )}
 
         {/* Bottom Playback & Scenario Dock */}
         <PlaybackDock
@@ -669,6 +775,8 @@ const App: React.FC = () => {
         onSpawnSystem={handleSpawnSystem}
         onSpawnBlackHole={handleSpawnBlackHole}
         onSetCentralBlackHole={handleSetCentralBlackHole}
+        onToggleMilkyWay={handleToggleMilkyWay}
+        onJumpToMilkyWaySystem={handleJumpToMilkyWaySystem}
         savedScenarios={savedScenarios}
         onSaveCustomScenario={handleSaveCustomScenario}
         onLoadCustomScenario={handleLoadCustomScenario}
