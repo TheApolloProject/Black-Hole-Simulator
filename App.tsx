@@ -1,12 +1,9 @@
-import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import BlackHoleCanvas from './components/BlackHoleCanvas';
 import ControlPanel from './components/ControlPanel';
 import TopTelemetryBar from './components/TopTelemetryBar';
 import BodyInspector from './components/BodyInspector';
 import PlaybackDock from './components/PlaybackDock';
-
-// Code-split AIChat & @google/genai so it only loads when the user opens Cosmic AI
-const AIChat = lazy(() => import('./components/AIChat'));
 import {
   BlackHolePresetKey,
   SimulationConfig,
@@ -37,7 +34,6 @@ import {
   deleteCustomScenario,
   SavedCustomScenario,
 } from './utils/storage';
-import { MessageSquare } from 'lucide-react';
 
 const SCENARIO_ORDER: ScenarioId[] = [
   'binary_orbit',
@@ -191,7 +187,6 @@ const App: React.FC = () => {
     await deleteCustomScenario(id);
     setSavedScenarios(prev => prev.filter(s => s.id !== id));
   };
-  const [isChatOpen, setIsChatOpen] = useState(false);
 
   const handleSelectScenario = useCallback((scenarioId: ScenarioId) => {
     const scenario = SCENARIOS[scenarioId];
@@ -625,17 +620,6 @@ const App: React.FC = () => {
           onChangeScaleMode={mode => setConfig(prev => ({ ...prev, scaleMode: mode }))}
           onResetCamera={handleResetCamera}
         />
-
-        {/* Chat Toggle (Floating Action Button) */}
-        {!isChatOpen && (
-          <button
-            onClick={() => setIsChatOpen(true)}
-            className="absolute bottom-5 right-5 z-30 bg-cyan-600 hover:bg-cyan-500 text-white p-3 rounded-full shadow-lg shadow-cyan-900/50 transition transform hover:scale-105"
-            title="Ask Cosmic AI"
-          >
-            <MessageSquare size={22} />
-          </button>
-        )}
       </div>
 
       {/* Collapsible Observatory Controls Drawer */}
@@ -660,16 +644,6 @@ const App: React.FC = () => {
         isExpanded={isSidebarExpanded}
         toggleExpand={() => setIsSidebarExpanded(prev => !prev)}
       />
-
-      {isChatOpen && (
-        <Suspense fallback={null}>
-          <AIChat
-            isOpen={isChatOpen}
-            onClose={() => setIsChatOpen(false)}
-            blackHoleMass={config.blackHoleMass}
-          />
-        </Suspense>
-      )}
     </div>
   );
 };

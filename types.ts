@@ -83,9 +83,3 @@ export interface ViewportState {
   zoom: number;    // Camera zoom
   rotation: number; // Camera rotation angle (rad)
 }
-
-export interface ChatMessage {
-  role: 'user' | 'model';
-  text: string;
-  timestamp: number;
-}
