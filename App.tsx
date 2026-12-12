@@ -11,6 +11,7 @@ import {
   ViewportState,
   CelestialType,
   ScenarioId,
+  StellarCollisionEventInfo,
   PlanetarySystemKey,
   Vector2,
 } from './types';
@@ -40,6 +41,7 @@ const SCENARIO_ORDER: ScenarioId[] = [
   'oberth_slingshot',
   'tidal_disruption',
   'time_dilation_probe',
+  'stellar_collision',
 ];
 
 const cloneScenarioObjects = (scenarioId: ScenarioId): CelestialObject[] =>
@@ -153,6 +155,7 @@ const App: React.FC = () => {
   const [resolvedQuality, setResolvedQuality] = useState<'high' | 'balanced' | 'performance'>('high');
   const [centralBlackHoleName, setCentralBlackHoleName] = useState('Event Horizon');
   const [mergerBanner, setMergerBanner] = useState<string | null>(null);
+  const [stellarBanner, setStellarBanner] = useState<StellarCollisionEventInfo | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
 
@@ -263,7 +266,7 @@ const App: React.FC = () => {
       } else if (e.key === 'Escape') {
         setSelectedObjectId(null);
         setIsTrackingSelected(false);
-      } else if (e.key >= '1' && e.key <= '4') {
+      } else if (e.key >= '1' && e.key <= '5') {
         const idx = parseInt(e.key, 10) - 1;
         const scenarioId = SCENARIO_ORDER[idx];
         if (scenarioId) handleSelectScenario(scenarioId);
@@ -461,6 +464,16 @@ const App: React.FC = () => {
     mutateObjects(prev => [...prev, newStar]);
   };
 
+  const handleStellarCollision = useCallback((event: StellarCollisionEventInfo) => {
+    setStellarBanner(event);
+  }, []);
+
+  useEffect(() => {
+    if (!stellarBanner) return;
+    const timer = window.setTimeout(() => setStellarBanner(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [stellarBanner]);
+
   const handleBlackHoleMerger = useCallback((addedMass: number, mergedName: string) => {
     setConfig(prev => ({
       ...prev,
@@ -562,12 +575,33 @@ const App: React.FC = () => {
           onFpsUpdate={setFps}
           onQualityUpdate={setResolvedQuality}
           onBlackHoleMerger={handleBlackHoleMerger}
+          onStellarCollision={handleStellarCollision}
         />
 
         {/* Gravitational-Wave Merger Toast */}
         {mergerBanner && (
           <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none bg-purple-950/90 border border-purple-400/60 text-purple-100 px-4 py-2 rounded-full text-xs font-mono shadow-2xl backdrop-blur-xl">
             ✦ {mergerBanner}
+          </div>
+        )}
+
+        {/* Stellar Collision / Supernova / Luminous Red Nova Telemetry Toast */}
+        {stellarBanner && (
+          <div
+            className={`absolute ${
+              mergerBanner ? 'top-32' : 'top-20'
+            } left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 py-2 rounded-xl border shadow-2xl backdrop-blur-xl max-w-xl text-center ${
+              stellarBanner.outcome === 'SUPERNOVA_BH'
+                ? 'bg-cyan-950/92 border-cyan-400/70 text-cyan-100'
+                : stellarBanner.outcome === 'HYPERVELOCITY_DISRUPTION'
+                  ? 'bg-amber-950/92 border-amber-400/70 text-amber-100'
+                  : 'bg-blue-950/92 border-blue-400/70 text-blue-100'
+            }`}
+          >
+            <div className="text-[11px] font-mono font-bold tracking-wide">
+              ✦ {stellarBanner.title}
+            </div>
+            <div className="text-[10px] opacity-85 mt-0.5">{stellarBanner.detail}</div>
           </div>
         )}
 

@@ -465,6 +465,41 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
         trail: []
       }
     ]
+  },
+  stellar_collision: {
+    id: 'stellar_collision',
+    title: 'Binary Star Inspiral & Supernova',
+    shortLabel: 'Stellar Merger',
+    objective: 'Watch two massive stars undergo Roche-lobe mass transfer, tidal distortion, and core-collapse supernova into a remnant black hole.',
+    blackHoleMass: 12,
+    timeScale: 0.85,
+    zoom: 1.05,
+    objects: [
+      {
+        id: 'binary-rigel',
+        name: 'Rigel Primary',
+        presetKey: 'RIGEL',
+        type: CelestialType.STAR,
+        pos: { x: 274, y: -14 },
+        vel: { x: 1.1, y: -3.0 },
+        mass: 38,
+        radius: 23,
+        color: '#60a5fa',
+        trail: []
+      },
+      {
+        id: 'binary-betelgeuse',
+        name: 'Betelgeuse Companion',
+        presetKey: 'BETELGEUSE',
+        type: CelestialType.STAR,
+        pos: { x: 368, y: 14 },
+        vel: { x: -1.1, y: 14.3 },
+        mass: 42,
+        radius: 27,
+        color: '#ef4444',
+        trail: []
+      }
+    ]
   }
 };
 

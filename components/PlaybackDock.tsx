@@ -43,7 +43,7 @@ const SHORTCUTS = [
   { key: 'Space', desc: 'Play / Pause simulation' },
   { key: 'R', desc: 'Reset camera view' },
   { key: 'G', desc: 'Toggle spacetime curvature grid' },
-  { key: '1 – 4', desc: 'Switch guided scientific scenarios' },
+  { key: '1 – 5', desc: 'Switch guided scientific scenarios' },
   { key: 'Shift + Drag', desc: 'Quick-launch orbit from Pan mode' },
   { key: 'Esc', desc: 'Deselect body & unlock camera' },
 ];

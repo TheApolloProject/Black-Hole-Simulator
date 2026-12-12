@@ -28,7 +28,20 @@ export type ScenarioId =
   | 'binary_orbit'
   | 'oberth_slingshot'
   | 'tidal_disruption'
-  | 'time_dilation_probe';
+  | 'time_dilation_probe'
+  | 'stellar_collision';
+
+export type StellarCollisionOutcome =
+  | 'BLUE_STRAGGLER'
+  | 'SUPERNOVA_BH'
+  | 'HYPERVELOCITY_DISRUPTION';
+
+export interface StellarCollisionEventInfo {
+  outcome: StellarCollisionOutcome;
+  title: string;
+  detail: string;
+  accentColor: string;
+}
 
 export interface CelestialObject {
   id: string;
