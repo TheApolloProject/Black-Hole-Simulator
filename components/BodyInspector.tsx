@@ -8,7 +8,8 @@ import {
   X,
 } from 'lucide-react';
 import { BLACK_HOLE_PRESETS, C } from '../constants';
-import { BlackHolePresetKey, CelestialObject, CelestialType } from '../types';
+import { BlackHolePresetKey, CelestialObject, CelestialType, CosmicPhenomenonKey } from '../types';
+import { COSMIC_PHENOMENA_PRESETS } from '../utils/cosmicPhenomenaCatalog';
 import {
   getEscapeVelocity,
   getOrbitalState,
@@ -55,6 +56,10 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
     body.presetKey &&
     body.presetKey in BLACK_HOLE_PRESETS
       ? BLACK_HOLE_PRESETS[body.presetKey as BlackHolePresetKey]
+      : null;
+  const phenomenonCatalog =
+    body.presetKey && body.presetKey in COSMIC_PHENOMENA_PRESETS
+      ? COSMIC_PHENOMENA_PRESETS[body.presetKey as CosmicPhenomenonKey]
       : null;
 
   const stateBadge =
@@ -163,6 +168,34 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
               <span className="text-purple-200">
                 {bhCatalog.spin} · {bhCatalog.distance}
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* Real Astrophysical Catalog Card for Exotic Cosmic Phenomena */}
+        {phenomenonCatalog && (
+          <div className="bg-cyan-950/35 border border-cyan-600/50 rounded-lg p-2.5 space-y-1 text-[10px] font-mono">
+            <div className="text-cyan-300 font-semibold uppercase tracking-wider">
+              {phenomenonCatalog.category} · {phenomenonCatalog.distance}
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Catalog Mass:</span>
+              <span className="text-amber-300">{phenomenonCatalog.realMassLabel}</span>
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Spin / Period:</span>
+              <span className="text-cyan-200">{phenomenonCatalog.spinOrPeriod}</span>
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Magnetic Field:</span>
+              <span className="text-fuchsia-300">{phenomenonCatalog.magneticField}</span>
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Jet / Luminosity:</span>
+              <span className="text-emerald-300">{phenomenonCatalog.jetSpeed}</span>
+            </div>
+            <div className="text-[9.5px] font-sans text-slate-300 pt-1 leading-relaxed border-t border-cyan-800/40">
+              {phenomenonCatalog.summary}
             </div>
           </div>
         )}

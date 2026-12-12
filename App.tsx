@@ -16,6 +16,7 @@ import {
 import { MappedNebula, NebulaSpectralMode } from './utils/nebulaCatalog';
 import {
   BlackHolePresetKey,
+  CosmicPhenomenonKey,
   SimulationConfig,
   CelestialObject,
   ViewportState,
@@ -25,6 +26,7 @@ import {
   PlanetarySystemKey,
   Vector2,
 } from './types';
+import { COSMIC_PHENOMENA_PRESETS } from './utils/cosmicPhenomenaCatalog';
 import {
   SCENARIOS,
   INITIAL_SCENARIO_ID,
@@ -127,6 +129,7 @@ const App: React.FC = () => {
     interactionMode: 'pan',
     launchBodyType: 'PLANET',
     launchBlackHoleKey: 'GW150914',
+    launchPhenomenonKey: 'QUASAR_3C273',
     qualityTier: 'auto',
     galaxyRotationSpeed: 0.2,
     renderMode: 'full',
@@ -336,6 +339,26 @@ const App: React.FC = () => {
       };
       mutateObjects(prev => [...prev, newBh]);
       setSelectedObjectId(newBh.id);
+      return;
+    }
+
+    // Launch an exotic cosmic phenomenon (Quasar, Pulsar, Magnetar, White Dwarf, HH Jet)
+    if (type === 'PHENOMENON') {
+      const preset = COSMIC_PHENOMENA_PRESETS[config.launchPhenomenonKey];
+      const newExotic: CelestialObject = {
+        id: `exotic-${preset.key.toLowerCase()}-${Date.now()}`,
+        name: preset.label,
+        presetKey: preset.key,
+        type: preset.celestialType,
+        pos,
+        vel,
+        mass: preset.simMass,
+        radius: preset.simRadius,
+        color: preset.color,
+        trail: [],
+      };
+      mutateObjects(prev => [...prev, newExotic]);
+      setSelectedObjectId(newExotic.id);
       return;
     }
 
@@ -638,6 +661,66 @@ const App: React.FC = () => {
     setConfig(prev => ({ ...prev, blackHoleMass: preset.simMass }));
   };
 
+  const handleSpawnPhenomenon = (key: CosmicPhenomenonKey) => {
+    const preset = COSMIC_PHENOMENA_PRESETS[key];
+    const angle = Math.random() * Math.PI * 2;
+    const distance = 300 + Math.random() * 190;
+    const vMag = Math.sqrt((G * config.blackHoleMass) / distance) * 0.96;
+
+    const newObj: CelestialObject = {
+      id: `exotic-${key.toLowerCase()}-${Date.now()}`,
+      name: preset.label,
+      presetKey: key,
+      type: preset.celestialType,
+      pos: { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance },
+      vel: { x: -Math.sin(angle) * vMag, y: Math.cos(angle) * vMag },
+      mass: preset.simMass,
+      radius: preset.simRadius,
+      color: preset.color,
+      trail: [],
+    };
+    setConfig(prev => ({ ...prev, activeGalaxyId: null, isPaused: false }));
+    mutateObjects(prev => [...prev, newObj]);
+    setSelectedObjectId(newObj.id);
+  };
+
+  const handleSpawnKilonovaBinary = () => {
+    const stamp = Date.now();
+    const p1 = COSMIC_PHENOMENA_PRESETS.CRAB_PULSAR;
+    const p2 = COSMIC_PHENOMENA_PRESETS.MAGNETAR_SGR1806;
+    const vOrbit = Math.sqrt((G * config.blackHoleMass) / 300);
+
+    const ns1: CelestialObject = {
+      id: `kilonova-ns1-${stamp}`,
+      name: 'GW170817 Primary NS',
+      presetKey: p1.key,
+      type: CelestialType.PULSAR,
+      pos: { x: 268, y: -12 },
+      vel: { x: 0.8, y: vOrbit - 7.8 },
+      mass: 18,
+      radius: 11,
+      color: p1.color,
+      trail: [],
+    };
+    const ns2: CelestialObject = {
+      id: `kilonova-ns2-${stamp}`,
+      name: 'GW170817 Companion NS',
+      presetKey: p2.key,
+      type: CelestialType.PULSAR,
+      pos: { x: 332, y: 12 },
+      vel: { x: -0.8, y: vOrbit + 7.8 },
+      mass: 18,
+      radius: 11,
+      color: p2.color,
+      trail: [],
+    };
+
+    setConfig(prev => ({ ...prev, activeGalaxyId: null, isPaused: false }));
+    mutateObjects(prev => [...prev, ns1, ns2]);
+    setSelectedObjectId(ns1.id);
+    setViewport({ offset: { x: -180, y: 0 }, zoom: 1.15, rotation: 0 });
+  };
+
   const handleSpawnSystem = (key: PlanetarySystemKey, replaceExisting: boolean) => {
     const system = PLANETARY_SYSTEM_PRESETS[key];
     // Place system on a grand circular orbit around the black hole
@@ -811,6 +894,10 @@ const App: React.FC = () => {
           onChangeLaunchBlackHoleKey={key =>
             setConfig(prev => ({ ...prev, launchBlackHoleKey: key }))
           }
+          launchPhenomenonKey={config.launchPhenomenonKey}
+          onChangeLaunchPhenomenonKey={key =>
+            setConfig(prev => ({ ...prev, launchPhenomenonKey: key }))
+          }
           scaleMode={config.scaleMode}
           onChangeScaleMode={mode => setConfig(prev => ({ ...prev, scaleMode: mode }))}
           onResetCamera={handleResetCamera}
@@ -830,6 +917,8 @@ const App: React.FC = () => {
         onSpawnSystem={handleSpawnSystem}
         onSpawnBlackHole={handleSpawnBlackHole}
         onSetCentralBlackHole={handleSetCentralBlackHole}
+        onSpawnPhenomenon={handleSpawnPhenomenon}
+        onSpawnKilonovaBinary={handleSpawnKilonovaBinary}
         onEnterGalaxy={handleEnterGalaxy}
         onExitGalaxy={() =>
           config.activeGalaxyId && handleExitGalaxyToBackground(config.activeGalaxyId)
