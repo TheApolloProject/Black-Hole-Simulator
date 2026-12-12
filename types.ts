@@ -14,6 +14,13 @@ export enum CelestialType {
 export type ScaleMode = 'visual' | 'logarithmic';
 export type InteractionMode = 'pan' | 'launch';
 export type QualityTier = 'auto' | 'high' | 'balanced' | 'performance';
+export type ScientificGalaxyId =
+  | 'milky_way'
+  | 'andromeda'
+  | 'lmc'
+  | 'triangulum'
+  | 'whirlpool'
+  | 'sombrero';
 export type PlanetarySystemKey = 'SOLAR_SYSTEM' | 'KEPLER_90' | 'TRAPPIST_1';
 export type BlackHolePresetKey =
   | 'GAIA_BH1'
@@ -87,7 +94,7 @@ export interface SimulationConfig {
   galaxyRotationSpeed: number;
   renderMode: 'full' | 'wireframe' | 'simple';
   isPaused: boolean;
-  milkyWayMode: boolean;
+  activeGalaxyId: ScientificGalaxyId | null;
   showMilkyWayOverlays: boolean;
 }
 

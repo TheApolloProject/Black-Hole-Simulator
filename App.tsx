@@ -7,7 +7,11 @@ import PlaybackDock from './components/PlaybackDock';
 import MilkyWayInspector from './components/MilkyWayInspector';
 import { MappedExoplanet, MappedStarSystem } from './utils/milkyWayCatalog';
 import { MilkyWayHitResult } from './utils/milkyWayRenderer';
-import { MILKY_WAY_BACKGROUND_POS } from './utils/deepSky';
+import {
+  ExtragalacticLandmark,
+  SCIENTIFIC_GALAXIES,
+  ScientificGalaxyId,
+} from './utils/scientificGalaxiesCatalog';
 import {
   BlackHolePresetKey,
   SimulationConfig,
@@ -125,7 +129,7 @@ const App: React.FC = () => {
     galaxyRotationSpeed: 0.2,
     renderMode: 'full',
     isPaused: false,
-    milkyWayMode: false,
+    activeGalaxyId: null,
     showMilkyWayOverlays: true,
     ...loadUserPreferences(),
   }));
@@ -164,6 +168,7 @@ const App: React.FC = () => {
   const [stellarBanner, setStellarBanner] = useState<StellarCollisionEventInfo | null>(null);
   const [selectedMwSystem, setSelectedMwSystem] = useState<MappedStarSystem | null>(null);
   const [selectedMwPlanet, setSelectedMwPlanet] = useState<MappedExoplanet | null>(null);
+  const [selectedLandmark, setSelectedLandmark] = useState<ExtragalacticLandmark | null>(null);
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
@@ -207,6 +212,7 @@ const App: React.FC = () => {
     setSelectedObjectId(null);
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedLandmark(null);
     setIsTrackingSelected(false);
     setViewport({ offset: { x: 0, y: 0 }, zoom: scenario.zoom, rotation: 0 });
     setConfig(prev => ({
@@ -214,7 +220,7 @@ const App: React.FC = () => {
       blackHoleMass: scenario.blackHoleMass,
       timeScale: scenario.timeScale,
       isPaused: false,
-      milkyWayMode: false,
+      activeGalaxyId: null,
     }));
   }, [mutateObjects]);
 
@@ -226,10 +232,10 @@ const App: React.FC = () => {
     setIsTrackingSelected(false);
     setViewport({
       offset: { x: 0, y: 0 },
-      zoom: config.milkyWayMode ? 0.23 : SCENARIOS[activeScenario].zoom,
+      zoom: config.activeGalaxyId !== null ? 0.23 : SCENARIOS[activeScenario].zoom,
       rotation: 0,
     });
-  }, [activeScenario, config.milkyWayMode]);
+  }, [activeScenario, config.activeGalaxyId]);
 
   const handleSelectObject = useCallback((id: string | null) => {
     setSelectedObjectId(id);
@@ -492,33 +498,37 @@ const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [mwBoundaryNotice]);
 
-  const handleEnterMilkyWay = useCallback(() => {
+  const handleEnterGalaxy = useCallback((galaxyId: ScientificGalaxyId) => {
     setSelectedObjectId(null);
     setIsTrackingSelected(false);
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedLandmark(null);
     setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
-    setConfig(prev => ({ ...prev, milkyWayMode: true, isPaused: false }));
+    setConfig(prev => ({ ...prev, activeGalaxyId: galaxyId, isPaused: false }));
   }, []);
 
-  const handleExitMilkyWayToBackground = useCallback(() => {
+  const handleExitGalaxyToBackground = useCallback((galaxyId: ScientificGalaxyId) => {
+    const meta = SCIENTIFIC_GALAXIES[galaxyId];
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedLandmark(null);
     setViewport({
-      offset: { x: -MILKY_WAY_BACKGROUND_POS.x, y: -MILKY_WAY_BACKGROUND_POS.y },
+      offset: { x: -meta.deepSkyPos.x, y: -meta.deepSkyPos.y },
       zoom: 1.55,
       rotation: 0,
     });
-    setConfig(prev => ({ ...prev, milkyWayMode: false }));
+    setConfig(prev => ({ ...prev, activeGalaxyId: null }));
   }, []);
 
-  const handleToggleMilkyWay = useCallback(() => {
-    if (config.milkyWayMode) {
-      handleExitMilkyWayToBackground();
-    } else {
-      handleEnterMilkyWay();
-    }
-  }, [config.milkyWayMode, handleEnterMilkyWay, handleExitMilkyWayToBackground]);
+  const handleJumpToLandmark = useCallback((landmark: ExtragalacticLandmark) => {
+    setSelectedLandmark(landmark);
+    setViewport({
+      offset: { x: -landmark.pos.x, y: -landmark.pos.y },
+      zoom: 18,
+      rotation: 0,
+    });
+  }, []);
 
   const handleJumpToMilkyWaySystem = useCallback(
     (system: MappedStarSystem, planetaryScale: boolean) => {
@@ -655,14 +665,16 @@ const App: React.FC = () => {
           onStellarCollision={handleStellarCollision}
           selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
           selectedMilkyWayPlanetId={selectedMwPlanet?.id ?? null}
+          selectedLandmarkId={selectedLandmark?.id ?? null}
           onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
+          onSelectExtragalacticLandmark={setSelectedLandmark}
           onMilkyWayZoomBoundary={handleMilkyWayZoomBoundary}
-          onEnterMilkyWay={handleEnterMilkyWay}
-          onExitMilkyWayToBackground={handleExitMilkyWayToBackground}
+          onEnterGalaxy={handleEnterGalaxy}
+          onExitGalaxyToBackground={handleExitGalaxyToBackground}
         />
 
         {/* Mapped-Only Zoom Boundary Scientific Notice */}
-        {mwBoundaryNotice && config.milkyWayMode && (
+        {mwBoundaryNotice && config.activeGalaxyId !== null && (
           <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none bg-amber-950/92 border border-amber-400/60 text-amber-100 px-4 py-2 rounded-xl text-[11px] font-mono shadow-2xl backdrop-blur-xl max-w-xl text-center">
             ⚑ {mwBoundaryNotice}
           </div>
@@ -708,19 +720,23 @@ const App: React.FC = () => {
           toggleSidebar={() => setIsSidebarExpanded(prev => !prev)}
         />
 
-        {/* Selected Body Scientific Inspector (or Milky Way Observatory HUD) */}
-        {config.milkyWayMode ? (
+        {/* Selected Body Scientific Inspector (or Scientific Galaxy Observatory HUD) */}
+        {config.activeGalaxyId !== null ? (
           <MilkyWayInspector
+            activeGalaxy={SCIENTIFIC_GALAXIES[config.activeGalaxyId]}
             zoom={viewport.zoom}
             selectedSystem={selectedMwSystem}
             selectedPlanet={selectedMwPlanet}
+            selectedLandmark={selectedLandmark}
             onSelectPlanet={setSelectedMwPlanet}
             onZoomToSystem={handleJumpToMilkyWaySystem}
+            onZoomToLandmark={handleJumpToLandmark}
             onResetGalacticView={handleResetGalacticView}
-            onExitMilkyWay={handleToggleMilkyWay}
+            onExitGalaxy={() => handleExitGalaxyToBackground(config.activeGalaxyId!)}
             onCloseInspector={() => {
               setSelectedMwSystem(null);
               setSelectedMwPlanet(null);
+              setSelectedLandmark(null);
             }}
           />
         ) : (
@@ -775,8 +791,12 @@ const App: React.FC = () => {
         onSpawnSystem={handleSpawnSystem}
         onSpawnBlackHole={handleSpawnBlackHole}
         onSetCentralBlackHole={handleSetCentralBlackHole}
-        onToggleMilkyWay={handleToggleMilkyWay}
+        onEnterGalaxy={handleEnterGalaxy}
+        onExitGalaxy={() =>
+          config.activeGalaxyId && handleExitGalaxyToBackground(config.activeGalaxyId)
+        }
         onJumpToMilkyWaySystem={handleJumpToMilkyWaySystem}
+        onJumpToLandmark={handleJumpToLandmark}
         savedScenarios={savedScenarios}
         onSaveCustomScenario={handleSaveCustomScenario}
         onLoadCustomScenario={handleLoadCustomScenario}
