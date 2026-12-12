@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Settings, Play, Pause, RefreshCw, PlusCircle, Grid3X3, Eye, Zap, Globe, Sun, Rocket, ChevronsUp, Compass, Clock, RotateCw } from 'lucide-react';
-import { SimulationConfig, ViewportState } from '../types';
-import { PLANET_PRESETS, PlanetPresetKey, STAR_PRESETS, StarPresetKey } from '../constants';
+import { Settings, Play, Pause, RefreshCw, PlusCircle, Grid3X3, Eye, Globe, Sun, Rocket, ChevronsUp, Compass, Clock, RotateCw, Disc, Tag, CircleDot, Maximize2, Navigation, Sparkles, Orbit, Save, FolderOpen, Trash2 } from 'lucide-react';
+import { BlackHolePresetKey, PlanetarySystemKey, QualityTier, SimulationConfig, ViewportState } from '../types';
+import { PLANET_PRESETS, PlanetPresetKey, STAR_PRESETS, StarPresetKey, PLANETARY_SYSTEM_PRESETS, BLACK_HOLE_PRESETS } from '../constants';
+import { SavedCustomScenario } from '../utils/storage';
 
 interface ControlPanelProps {
   config: SimulationConfig;
@@ -12,6 +13,13 @@ interface ControlPanelProps {
   onAddObject: () => void; // Adds Comet
   onAddPlanet: (key: PlanetPresetKey) => void;
   onAddStar: (key: StarPresetKey) => void;
+  onSpawnSystem: (key: PlanetarySystemKey, replaceExisting: boolean) => void;
+  onSpawnBlackHole: (key: BlackHolePresetKey) => void;
+  onSetCentralBlackHole: (key: BlackHolePresetKey) => void;
+  savedScenarios: SavedCustomScenario[];
+  onSaveCustomScenario: (name: string) => void;
+  onLoadCustomScenario: (scenario: SavedCustomScenario) => void;
+  onDeleteCustomScenario: (id: string) => void;
   onLaunchSlingshot: () => void;
   onBoost: () => void;
   isExpanded: boolean;
@@ -27,6 +35,13 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onAddObject,
   onAddPlanet,
   onAddStar,
+  onSpawnSystem,
+  onSpawnBlackHole,
+  onSetCentralBlackHole,
+  savedScenarios,
+  onSaveCustomScenario,
+  onLoadCustomScenario,
+  onDeleteCustomScenario,
   onLaunchSlingshot,
   onBoost,
   isExpanded,
@@ -34,6 +49,9 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 }) => {
   const [selectedPlanet, setSelectedPlanet] = useState<PlanetPresetKey>('EARTH');
   const [selectedStar, setSelectedStar] = useState<StarPresetKey>('SUN');
+  const [selectedSystem, setSelectedSystem] = useState<PlanetarySystemKey>('SOLAR_SYSTEM');
+  const [selectedBlackHole, setSelectedBlackHole] = useState<BlackHolePresetKey>('SGR_A_STAR');
+  const [scenarioName, setScenarioName] = useState('');
   
   const updateConfig = <K extends keyof SimulationConfig>(key: K, value: SimulationConfig[K]) => {
     setConfig(prev => ({ ...prev, [key]: value }));
@@ -45,26 +63,16 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
   return (
     <div 
-      className={`absolute top-0 right-0 h-full bg-gray-900/90 backdrop-blur-md border-l border-gray-700 transition-all duration-300 ease-in-out z-40 ${isExpanded ? 'w-80 translate-x-0' : 'w-0 translate-x-full'}`}
+      className={`absolute top-16 right-3 bottom-24 bg-slate-950/90 backdrop-blur-xl border border-slate-700/80 rounded-xl shadow-2xl transition-all duration-300 ease-in-out z-30 ${isExpanded ? 'w-80 translate-x-0 opacity-100 pointer-events-auto' : 'w-80 translate-x-[115%] opacity-0 pointer-events-none'}`}
     >
-       {/* Toggle Button (Visible when collapsed) */}
-       {!isExpanded && (
-        <button 
-          onClick={toggleExpand}
-          className="absolute top-4 -left-12 bg-gray-800 text-white p-2 rounded-l-md border-y border-l border-gray-700 hover:bg-gray-700 transition"
-        >
-          <Settings size={20} />
-        </button>
-      )}
-
       {isExpanded && (
         <div className="flex flex-col h-full overflow-hidden">
-          <div className="p-5 border-b border-gray-700 flex justify-between items-center">
-             <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Settings className="text-cyan-400" size={20} />
-                Simulation Controls
+          <div className="px-4 py-3 border-b border-slate-800 flex justify-between items-center">
+             <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <Settings className="text-cyan-400" size={16} />
+                Observatory Controls
              </h2>
-             <button onClick={toggleExpand} className="text-gray-400 hover:text-white">
+             <button onClick={toggleExpand} className="text-slate-400 hover:text-white text-sm">
                 ✕
              </button>
           </div>
@@ -163,6 +171,71 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                   </label>
                </div>
 
+               <div className="flex items-center justify-between" title="Display instantaneous velocity vectors on all orbiting bodies">
+                  <span className="text-sm text-gray-300 flex items-center gap-2"><Navigation size={16}/> Velocity Vectors</span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" checked={config.showVelocityVectors} onChange={(e) => updateConfig('showVelocityVectors', e.target.checked)} className="sr-only peer" />
+                    <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-600"></div>
+                  </label>
+               </div>
+
+               <div className="flex items-center justify-between" title="Show Event Horizon (1.0 Rs), Photon Sphere (1.5 Rs), and ISCO (3.0 Rs)">
+                  <span className="text-sm text-gray-300 flex items-center gap-2"><CircleDot size={16}/> Reference Rings (Rs)</span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" checked={config.showReferenceRings} onChange={(e) => updateConfig('showReferenceRings', e.target.checked)} className="sr-only peer" />
+                    <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-600"></div>
+                  </label>
+               </div>
+
+               <div className="flex items-center justify-between">
+                  <span className="text-sm text-gray-300 flex items-center gap-2"><Disc size={16}/> Doppler Accretion Disk</span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" checked={config.showDopplerDisk} onChange={(e) => updateConfig('showDopplerDisk', e.target.checked)} className="sr-only peer" />
+                    <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-600"></div>
+                  </label>
+               </div>
+
+               <div className="flex items-center justify-between">
+                  <span className="text-sm text-gray-300 flex items-center gap-2"><Tag size={16}/> Body Labels</span>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" checked={config.showLabels} onChange={(e) => updateConfig('showLabels', e.target.checked)} className="sr-only peer" />
+                    <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-600"></div>
+                  </label>
+               </div>
+
+               <div className="space-y-1.5">
+                  <span className="text-sm text-gray-300 flex items-center gap-2"><Maximize2 size={14}/> Visual Scale Mode</span>
+                  <div className="grid grid-cols-2 gap-1.5 bg-gray-800 p-1 rounded-lg border border-gray-700">
+                    <button
+                      onClick={() => updateConfig('scaleMode', 'visual')}
+                      className={`py-1 rounded text-xs font-medium transition ${config.scaleMode === 'visual' ? 'bg-cyan-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                    >
+                      Visual
+                    </button>
+                    <button
+                      onClick={() => updateConfig('scaleMode', 'logarithmic')}
+                      className={`py-1 rounded text-xs font-medium transition ${config.scaleMode === 'logarithmic' ? 'bg-cyan-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                    >
+                      Logarithmic
+                    </button>
+                  </div>
+               </div>
+
+               <div className="space-y-1.5" title="Auto starts at High quality and only steps down if FPS drops below 42">
+                  <span className="text-sm text-gray-300 flex items-center gap-2"><Sparkles size={14}/> Render Quality</span>
+                  <div className="grid grid-cols-4 gap-1 bg-gray-800 p-1 rounded-lg border border-gray-700">
+                    {(['auto', 'high', 'balanced', 'performance'] as QualityTier[]).map(tier => (
+                      <button
+                        key={tier}
+                        onClick={() => updateConfig('qualityTier', tier)}
+                        className={`py-1 rounded text-[10px] font-mono uppercase transition ${config.qualityTier === tier ? 'bg-cyan-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                      >
+                        {tier === 'performance' ? 'Perf' : tier === 'balanced' ? 'Bal' : tier}
+                      </button>
+                    ))}
+                  </div>
+               </div>
+
                <div>
                  <div className="flex justify-between text-sm mb-1">
                     <span className="text-gray-300">Time Scale</span>
@@ -190,6 +263,19 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                </div>
 
                <div>
+                 <div className="flex justify-between text-sm mb-1" title="Calibrate brightness and contrast of OBAFGKM starfield and Hubble galaxies">
+                    <span className="text-gray-300 flex items-center gap-2"><Sparkles size={14}/> Deep-Sky Exposure</span>
+                    <span className="text-cyan-400 font-mono">{config.deepSkyExposure.toFixed(2)}x</span>
+                 </div>
+                 <input 
+                    type="range" min="0.4" max="2.0" step="0.05"
+                    value={config.deepSkyExposure}
+                    onChange={(e) => updateConfig('deepSkyExposure', parseFloat(e.target.value))}
+                    className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                 />
+               </div>
+
+               <div>
                  <div className="flex justify-between text-sm mb-1">
                     <span className="text-gray-300 flex items-center gap-2"><RotateCw size={14}/> Galaxy Rotation</span>
                     <span className="text-cyan-400 font-mono">{config.galaxyRotationSpeed.toFixed(1)}x</span>
@@ -206,7 +292,107 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
             {/* Objects */}
             <div className="space-y-3">
                <label className="text-xs uppercase tracking-wider text-gray-400 font-semibold">Matter</label>
-               
+
+               {/* Real Cataloged Black Holes */}
+               <div className="bg-purple-950/30 p-2.5 rounded-lg border border-purple-700/50 space-y-2">
+                 <div className="flex items-center justify-between text-sm text-purple-200">
+                    <span className="flex items-center gap-2 font-medium">
+                      <CircleDot size={14} className="text-purple-400"/>
+                      New Black Hole
+                    </span>
+                    <span className="text-[10px] font-mono text-purple-300/90">
+                      {BLACK_HOLE_PRESETS[selectedBlackHole].category}
+                    </span>
+                 </div>
+                 <select
+                   value={selectedBlackHole}
+                   onChange={(e) => setSelectedBlackHole(e.target.value as BlackHolePresetKey)}
+                   className="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-purple-400"
+                 >
+                   {Object.entries(BLACK_HOLE_PRESETS).map(([key, val]) => (
+                     <option key={key} value={key}>
+                       {val.label} ({val.realMassLabel})
+                     </option>
+                   ))}
+                 </select>
+                 <div className="text-[10px] font-mono text-slate-300/90 space-y-0.5 bg-slate-950/60 p-2 rounded border border-slate-800">
+                   <div className="flex justify-between">
+                     <span className="text-slate-500">Real Mass:</span>
+                     <span className="text-amber-300">{BLACK_HOLE_PRESETS[selectedBlackHole].realMassLabel}</span>
+                   </div>
+                   <div className="flex justify-between">
+                     <span className="text-slate-500">Horizon Rs:</span>
+                     <span className="text-cyan-300">{BLACK_HOLE_PRESETS[selectedBlackHole].realRsLabel}</span>
+                   </div>
+                   <div className="flex justify-between">
+                     <span className="text-slate-500">Spin / Dist:</span>
+                     <span className="text-purple-300">
+                       {BLACK_HOLE_PRESETS[selectedBlackHole].spin} · {BLACK_HOLE_PRESETS[selectedBlackHole].distance}
+                     </span>
+                   </div>
+                 </div>
+                 <p className="text-[10px] text-slate-400 leading-snug">
+                   {BLACK_HOLE_PRESETS[selectedBlackHole].summary}
+                 </p>
+                 <div className="grid grid-cols-2 gap-1.5">
+                   <button
+                     onClick={() => onSpawnBlackHole(selectedBlackHole)}
+                     className="bg-purple-700 hover:bg-purple-600 text-white py-1.5 px-2 rounded text-xs font-medium flex items-center justify-center gap-1 transition"
+                     title="Spawn this cataloged black hole on an orbit around the central singularity"
+                   >
+                     <PlusCircle size={13} /> Spawn Orbiting
+                   </button>
+                   <button
+                     onClick={() => onSetCentralBlackHole(selectedBlackHole)}
+                     className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 py-1.5 px-2 rounded text-xs font-medium transition"
+                     title="Configure the central singularity to this cataloged black hole"
+                   >
+                     Set Central
+                   </button>
+                 </div>
+               </div>
+
+               {/* Complete Planetary Systems */}
+               <div className="bg-cyan-950/30 p-2.5 rounded-lg border border-cyan-800/60 space-y-2">
+                 <div className="flex items-center justify-between text-sm text-cyan-200">
+                    <span className="flex items-center gap-2 font-medium">
+                      <Orbit size={14} className="text-cyan-400"/>
+                      Planetary System
+                    </span>
+                    <span className="text-[10px] font-mono text-cyan-400/90">
+                      {PLANETARY_SYSTEM_PRESETS[selectedSystem].planets.length + 1} bodies
+                    </span>
+                 </div>
+                 <select
+                   value={selectedSystem}
+                   onChange={(e) => setSelectedSystem(e.target.value as PlanetarySystemKey)}
+                   className="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-cyan-500"
+                 >
+                   {Object.entries(PLANETARY_SYSTEM_PRESETS).map(([key, val]) => (
+                     <option key={key} value={key}>{val.label}</option>
+                   ))}
+                 </select>
+                 <p className="text-[10px] text-slate-400 leading-snug">
+                   {PLANETARY_SYSTEM_PRESETS[selectedSystem].subtitle}
+                 </p>
+                 <div className="grid grid-cols-2 gap-1.5">
+                   <button
+                     onClick={() => onSpawnSystem(selectedSystem, false)}
+                     className="bg-cyan-700 hover:bg-cyan-600 text-white py-1.5 px-2 rounded text-xs font-medium flex items-center justify-center gap-1 transition"
+                     title="Spawn this complete planetary system orbiting the black hole alongside existing bodies"
+                   >
+                     <PlusCircle size={13} /> Add System
+                   </button>
+                   <button
+                     onClick={() => onSpawnSystem(selectedSystem, true)}
+                     className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 py-1.5 px-2 rounded text-xs font-medium transition"
+                     title="Clear existing bodies and spawn only this planetary system"
+                   >
+                     Load Solo
+                   </button>
+                 </div>
+               </div>
+
                {/* Comets */}
                <button 
                   onClick={onAddObject}
@@ -269,6 +455,60 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
             </div>
             
+            {/* Saved Custom Scenarios (IndexedDB) */}
+            <div className="space-y-2.5 pt-3 border-t border-gray-800">
+              <label className="text-xs uppercase tracking-wider text-gray-400 font-semibold flex items-center gap-1.5">
+                <FolderOpen size={13} className="text-cyan-400" /> Saved Snapshots
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={scenarioName}
+                  onChange={e => setScenarioName(e.target.value)}
+                  placeholder="Snapshot name..."
+                  className="flex-1 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-cyan-500"
+                />
+                <button
+                  onClick={() => {
+                    onSaveCustomScenario(scenarioName || `Snapshot ${savedScenarios.length + 1}`);
+                    setScenarioName('');
+                  }}
+                  className="bg-cyan-700 hover:bg-cyan-600 text-white px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 transition"
+                  title="Save current simulation setup to browser IndexedDB"
+                >
+                  <Save size={12} /> Save
+                </button>
+              </div>
+              {savedScenarios.length > 0 && (
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {savedScenarios.map(sc => (
+                    <div
+                      key={sc.id}
+                      className="flex items-center justify-between gap-1.5 bg-slate-900/80 border border-slate-800 rounded px-2 py-1.5 text-[11px]"
+                    >
+                      <button
+                        onClick={() => onLoadCustomScenario(sc)}
+                        className="text-left text-slate-200 hover:text-cyan-300 truncate flex-1"
+                        title={`Load ${sc.name} (${sc.objects.length} bodies)`}
+                      >
+                        <div className="font-medium truncate">{sc.name}</div>
+                        <div className="text-[9px] font-mono text-slate-500">
+                          {sc.objects.length} bodies · {sc.blackHoleMass.toFixed(1)} M☉
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => onDeleteCustomScenario(sc.id)}
+                        className="text-slate-500 hover:text-rose-400 p-1 transition"
+                        title="Delete snapshot"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="pt-4 border-t border-gray-800">
                <p className="text-xs text-gray-500 leading-relaxed">
                   Tip: Use Maneuvers to test gravity assists. High velocity objects can escape the pull.

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { GoogleGenAI } from "@google/genai";
 import { MessageSquare, Send, X, Loader2 } from 'lucide-react';
 import { ChatMessage } from '../types';
+import { getCachedAiResponse, setCachedAiResponse } from '../utils/storage';
 
 interface AIChatProps {
   isOpen: boolean;
@@ -26,14 +27,30 @@ const AIChat: React.FC<AIChatProps> = ({ isOpen, onClose, blackHoleMass }) => {
   }, [messages, isOpen]);
 
   const handleSend = async () => {
-    if (!input.trim() || !process.env.API_KEY) return;
+    const trimmed = input.trim();
+    if (!trimmed) return;
 
-    const userMsg: ChatMessage = { role: 'user', text: input, timestamp: Date.now() };
+    const userMsg: ChatMessage = { role: 'user', text: trimmed, timestamp: Date.now() };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setIsLoading(true);
 
     try {
+      // Check IndexedDB LRU + TTL cache first for instant repeat astrophysics explanations
+      const cached = await getCachedAiResponse(trimmed, blackHoleMass);
+      if (cached) {
+        setMessages(prev => [...prev, { role: 'model', text: cached, timestamp: Date.now() }]);
+        return;
+      }
+
+      if (!process.env.API_KEY) {
+        setMessages(prev => [
+          ...prev,
+          { role: 'model', text: 'API key not configured for live Cosmic AI queries.', timestamp: Date.now() },
+        ]);
+        return;
+      }
+
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
       const systemInstruction = `You are an expert astrophysicist assistant embedded in a web-based Black Hole simulation. 
       The current simulation has a Black Hole with a relative Mass of ${blackHoleMass}.
@@ -42,11 +59,12 @@ const AIChat: React.FC<AIChatProps> = ({ isOpen, onClose, blackHoleMass }) => {
 
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash',
-        contents: input,
+        contents: trimmed,
         config: { systemInstruction }
       });
 
       const text = response.text || "I couldn't decode that signal from the void.";
+      await setCachedAiResponse(trimmed, blackHoleMass, text);
       setMessages(prev => [...prev, { role: 'model', text, timestamp: Date.now() }]);
     } catch (error) {
       console.error("AI Error:", error);
