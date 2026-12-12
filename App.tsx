@@ -854,6 +854,10 @@ const App: React.FC = () => {
         <PlanetarySkyView
           system={visitedPlanetSky.system}
           planet={visitedPlanetSky.planet}
+          onSwitchPlanet={nextPlanet => {
+            setSelectedMwPlanet(nextPlanet);
+            setVisitedPlanetSky({ system: visitedPlanetSky.system, planet: nextPlanet });
+          }}
           onExit={() => setVisitedPlanetSky(null)}
         />
       )}

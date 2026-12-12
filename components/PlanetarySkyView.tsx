@@ -24,25 +24,40 @@ import { getPlanetarySkyProfile } from '../utils/planetarySkyProfiles';
 interface PlanetarySkyViewProps {
   system: MappedStarSystem;
   planet: MappedExoplanet;
+  onSwitchPlanet?: (planet: MappedExoplanet) => void;
   onExit: () => void;
 }
 
 interface SkyInspectTarget {
+  id: string;
   name: string;
   subtitle: string;
   kind: 'host_star' | 'planet' | 'moon' | 'star';
   altDeg: number;
   azDeg: number;
-  metric: string;
+  isBelowHorizon?: boolean;
+  facts: Array<{ label: string; value: string }>;
   detail: string;
+  habitableZone?: boolean;
+  sisterPlanet?: MappedExoplanet;
 }
 
 interface HitItem {
+  id: string;
   sx: number;
   sy: number;
   r: number;
   target: SkyInspectTarget;
 }
+
+const inferStarSpectralSummary = (rgb: [number, number, number]): { cls: string; temp: string } => {
+  const [r, g, b] = rgb;
+  if (b >= 250 && r < 200) return { cls: 'O / B Blue-White', temp: '~15,000–30,000 K' };
+  if (b >= 235 && r >= 200 && r < 245) return { cls: 'A White-Blue', temp: '~8,000–10,000 K' };
+  if (r >= 245 && g >= 240 && b >= 210) return { cls: 'F Yellow-White', temp: '~6,200–7,500 K' };
+  if (r >= 245 && g >= 215 && b >= 165) return { cls: 'G / K Golden', temp: '~4,800–6,000 K' };
+  return { cls: 'K / M Orange-Red Giant', temp: '~3,200–4,500 K' };
+};
 
 const mixRgb = (
   a: [number, number, number],
@@ -103,9 +118,14 @@ const COMPASS_POINTS = [
   { deg: 315, label: 'NW' },
 ];
 
-const TIME_RATES = [0.5, 1, 5, 25];
+const TIME_RATES = [0.02, 0.05, 0.1, 0.25, 0.5, 1, 5, 25];
 
-const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onExit }) => {
+const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({
+  system,
+  planet,
+  onSwitchPlanet,
+  onExit,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -115,7 +135,7 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
   const milkyWayBand = useMemo(() => getMilkyWayPlanePoints(), []);
 
   const [isPaused, setIsPaused] = useState(false);
-  const [timeRate, setTimeRate] = useState(1);
+  const [timeRate, setTimeRate] = useState(0.1);
   const [latitudeDeg, setLatitudeDeg] = useState(
     planet.id === 'sol-earth' ? 32 : planet.id === 'sol-saturn' ? 28 : 22
   );
@@ -123,6 +143,7 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
   const [showLabels, setShowLabels] = useState(true);
   const [showAtmosphere, setShowAtmosphere] = useState(true);
   const [inspected, setInspected] = useState<SkyInspectTarget | null>(null);
+  const [isHoveringBody, setIsHoveringBody] = useState(false);
   const [hudAzDeg, setHudAzDeg] = useState(125);
   const [hudAltDeg, setHudAltDeg] = useState(20);
   const [localSolarHour, setLocalSolarHour] = useState(20.5);
@@ -137,6 +158,9 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
   const simTimeRef = useRef(0);
   const lstRef = useRef(4.2); // Start near dramatic twilight / early night so constellations & horizon glow shine immediately
   const hitItemsRef = useRef<HitItem[]>([]);
+  const hoveredIdRef = useRef<string | null>(null);
+  const inspectedIdRef = useRef<string | null>(null);
+  inspectedIdRef.current = inspected?.id ?? null;
 
   // Keep reactive settings mirrored into refs for rAF loop
   const settingsRef = useRef({
@@ -421,17 +445,26 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
             ctx.fillText(star.name, sx + r + 5, sy + 3);
           }
 
+          const specInfo = inferStarSpectralSummary(star.rgb);
+          const starHitId = `star:${star.id}`;
           hitItems.push({
+            id: starHitId,
             sx,
             sy,
-            r: Math.max(11, r + 6),
+            r: Math.max(13, r + 7),
             target: {
+              id: starHitId,
               name: star.name,
               subtitle: `${star.constellation} · Catalog Star`,
               kind: 'star',
               altDeg: (alt * 180) / Math.PI,
               azDeg: (az * 180) / Math.PI,
-              metric: `Mag ${star.mag.toFixed(2)} · ${star.distFromObserverLy.toFixed(1)} ly away`,
+              facts: [
+                { label: 'Apparent Mag', value: `${star.mag.toFixed(2)} V` },
+                { label: 'Distance', value: `${star.distFromObserverLy.toFixed(1)} ly` },
+                { label: 'Spectral Class', value: specInfo.cls },
+                { label: 'Surface Temp', value: specInfo.temp },
+              ],
               detail:
                 star.id === 'sol-star'
                   ? `Our Sun as seen from ${planet.name} (${system.distanceEarthLy} ly from Earth)!`
@@ -509,16 +542,23 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
           }
 
           hitItems.push({
+            id: 'host_star',
             sx: hProj.sx,
             sy: hProj.sy,
-            r: Math.max(16, sunR + 8),
+            r: Math.max(18, sunR + 9),
             target: {
+              id: 'host_star',
               name: system.name,
               subtitle: `Host Star · ${system.spectralType}`,
               kind: 'host_star',
               altDeg: sunAltDeg,
               azDeg: (hostAltAz.az * 180) / Math.PI,
-              metric: `Apparent Size ~${profile.hostStarAngularDeg.toFixed(2)}° · ${planet.semiMajorAxisAu} AU`,
+              facts: [
+                { label: 'Spectral Type', value: system.spectralType },
+                { label: 'Stellar Mass', value: `${system.massSolar} M☉` },
+                { label: 'Apparent Size', value: `${profile.hostStarAngularDeg.toFixed(2)}°` },
+                { label: 'Orbital Dist', value: `${planet.semiMajorAxisAu} AU` },
+              ],
               detail: profile.tidallyLocked
                 ? `Tidally locked host star suspended permanently near the horizon of ${planet.name}.`
                 : `Primary star illuminating ${planet.name} from ${planet.semiMajorAxisAu} AU away.`,
@@ -582,17 +622,33 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
           ctx.fillText(other.name, proj.sx + dispR + 6, proj.sy + 3);
         }
 
+        const planetHitId = `planet:${other.id}`;
         hitItems.push({
+          id: planetHitId,
           sx: proj.sx,
           sy: proj.sy,
-          r: Math.max(12, dispR + 7),
+          r: Math.max(14, dispR + 8),
           target: {
+            id: planetHitId,
             name: other.name,
             subtitle: `Sister Planet · ${other.planetClass}`,
             kind: 'planet',
             altDeg: (pAltAz.alt * 180) / Math.PI,
             azDeg: (pAltAz.az * 180) / Math.PI,
-            metric: `Orbit ${other.semiMajorAxisAu} AU · ${other.radiusEarth} R⊕`,
+            habitableZone: other.habitableZone,
+            sisterPlanet: other,
+            facts: [
+              { label: 'Semi-Major Axis', value: `${other.semiMajorAxisAu} AU` },
+              {
+                label: 'Orbital Period',
+                value:
+                  other.orbitalPeriodDays >= 730
+                    ? `${(other.orbitalPeriodDays / 365.25).toFixed(1)} yr`
+                    : `${other.orbitalPeriodDays} d`,
+              },
+              { label: 'Radius', value: `${other.radiusEarth} R⊕` },
+              { label: 'Class', value: other.planetClass },
+            ],
             detail: `Live orbital sightline from ${planet.name} to ${other.name} inside the ${system.name} system.`,
           },
         });
@@ -641,23 +697,64 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
           ctx.fillText(moon.name, proj.sx + moonR + 6, proj.sy + 3);
         }
 
+        const moonHitId = `moon:${moon.name}`;
         hitItems.push({
+          id: moonHitId,
           sx: proj.sx,
           sy: proj.sy,
-          r: Math.max(14, moonR + 7),
+          r: Math.max(15, moonR + 8),
           target: {
+            id: moonHitId,
             name: moon.name,
             subtitle: `Natural Satellite of ${planet.name}`,
             kind: 'moon',
             altDeg: (mAltAz.alt * 180) / Math.PI,
             azDeg: (mAltAz.az * 180) / Math.PI,
-            metric: `Apparent Size ~${moon.angularSizeDeg}° · Period ${(moon.orbitPeriodHours / 24).toFixed(2)} d`,
+            facts: [
+              { label: 'Parent World', value: planet.name },
+              { label: 'Apparent Size', value: `${moon.angularSizeDeg.toFixed(2)}°` },
+              { label: 'Orbit Period', value: `${(moon.orbitPeriodHours / 24).toFixed(2)} d` },
+              { label: 'Inclination', value: `${moon.inclinationDeg}°` },
+            ],
             detail: moon.detail,
           },
         });
       }
 
       hitItemsRef.current = hitItems;
+
+      // 8b. Draw crisp Hover & Pulsing Selection Reticles on targeted sky bodies
+      const hovId = hoveredIdRef.current;
+      const selId = inspectedIdRef.current;
+      if (hovId || selId) {
+        ctx.save();
+        for (const item of hitItems) {
+          const isSel = item.id === selId;
+          const isHov = item.id === hovId && !isSel;
+          if (!isSel && !isHov) continue;
+          const reticleR = Math.max(12, item.r) + (isSel ? Math.sin(nowMs * 0.005) * 2 : 0);
+          ctx.strokeStyle = isSel ? '#38bdf8' : 'rgba(226, 232, 240, 0.78)';
+          ctx.lineWidth = isSel ? 1.8 : 1.2;
+          ctx.setLineDash(isSel ? [4, 3] : []);
+          ctx.beginPath();
+          ctx.arc(item.sx, item.sy, reticleR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (isHov) {
+            const tag = `Click: ${item.target.name}`;
+            ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+            const tw = ctx.measureText(tag).width + 10;
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+            ctx.fillRect(item.sx + reticleR + 6, item.sy - 9, tw, 18);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(item.sx + reticleR + 6, item.sy - 9, tw, 18);
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillText(tag, item.sx + reticleR + 11, item.sy + 3);
+          }
+        }
+        ctx.restore();
+      }
 
       // 9. Procedural Planetary Surface / Cloud-Deck Horizon Silhouette
       ctx.save();
@@ -728,13 +825,28 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
 
       ctx.restore();
 
-      // Throttled 8 Hz HUD telemetry readout
+      // Throttled 8 Hz HUD telemetry readout & live-updating inspected sky body coordinates
       if (nowMs - lastHudSync > 125) {
         lastHudSync = nowMs;
         setHudAzDeg(Math.round(((viewAzRef.current * 180) / Math.PI + 360) % 360));
         setHudAltDeg(Math.round((viewAltRef.current * 180) / Math.PI));
         const hourAngle = ((activeLst - hostEq.raRad + Math.PI * 3) % (Math.PI * 2)) / (Math.PI * 2);
         setLocalSolarHour(hourAngle * 24);
+
+        const activeSelId = inspectedIdRef.current;
+        if (activeSelId) {
+          const liveHit = hitItems.find(h => h.id === activeSelId);
+          setInspected(prev => {
+            if (!prev || prev.id !== activeSelId) return prev;
+            if (!liveHit) return { ...prev, isBelowHorizon: true };
+            return {
+              ...prev,
+              altDeg: liveHit.target.altDeg,
+              azDeg: liveHit.target.azDeg,
+              isBelowHorizon: false,
+            };
+          });
+        }
       }
 
       rafId = requestAnimationFrame(loop);
@@ -751,14 +863,33 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDraggingRef.current) return;
-    const dx = e.clientX - lastPointerRef.current.x;
-    const dy = e.clientY - lastPointerRef.current.y;
-    if (Math.hypot(dx, dy) > 3) didDragRef.current = true;
-    const sens = (fovDegRef.current / 74) * 0.0038;
-    viewAzRef.current = (viewAzRef.current - dx * sens + Math.PI * 2) % (Math.PI * 2);
-    viewAltRef.current = Math.max(-0.12, Math.min(1.42, viewAltRef.current + dy * sens));
-    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    if (isDraggingRef.current) {
+      const dx = e.clientX - lastPointerRef.current.x;
+      const dy = e.clientY - lastPointerRef.current.y;
+      if (Math.hypot(dx, dy) > 3) didDragRef.current = true;
+      const sens = (fovDegRef.current / 74) * 0.0038;
+      viewAzRef.current = (viewAzRef.current - dx * sens + Math.PI * 2) % (Math.PI * 2);
+      viewAltRef.current = Math.max(-0.12, Math.min(1.42, viewAltRef.current + dy * sens));
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    if (canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      let bestId: string | null = null;
+      let bestD = Infinity;
+      for (const item of hitItemsRef.current) {
+        const d = Math.hypot(mx - item.sx, my - item.sy);
+        if (d <= item.r && d < bestD) {
+          bestD = d;
+          bestId = item.id;
+        }
+      }
+      hoveredIdRef.current = bestId;
+      setIsHoveringBody(bestId !== null);
+    }
   };
 
   const handleMouseUp = (e: React.MouseEvent) => {
@@ -793,7 +924,9 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-50 bg-[#02050d] select-none overflow-hidden cursor-grab active:cursor-grabbing"
+      className={`fixed inset-0 z-50 bg-[#02050d] select-none overflow-hidden ${
+        isHoveringBody ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+      }`}
     >
       <canvas
         ref={canvasRef}
@@ -854,34 +987,65 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({ system, planet, onE
 
       {/* Clicked Sky Object Inspector Card */}
       {inspected && (
-        <div className="absolute top-24 right-4 z-20 w-76 bg-slate-950/92 backdrop-blur-xl border border-cyan-500/50 rounded-2xl p-4 shadow-2xl text-slate-200">
+        <div className="absolute top-24 right-4 z-20 w-80 bg-slate-950/92 backdrop-blur-xl border border-cyan-500/50 rounded-2xl p-4 shadow-2xl text-slate-200">
           <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2">
             <div>
-              <h3 className="text-sm font-semibold text-white">{inspected.name}</h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="text-sm font-semibold text-white">{inspected.name}</h3>
+                {inspected.habitableZone && (
+                  <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
+                    HZ
+                  </span>
+                )}
+              </div>
               <p className="text-[10px] font-mono text-cyan-300">{inspected.subtitle}</p>
             </div>
             <button
               onClick={() => setInspected(null)}
-              className="text-slate-400 hover:text-white p-1"
+              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
             >
               <X size={14} />
             </button>
           </div>
-          <div className="mt-2.5 space-y-2 text-xs">
+          <div className="mt-2.5 space-y-2.5 text-xs">
             <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
               <div className="bg-slate-900 rounded-lg p-1.5 border border-slate-800">
-                <span className="text-slate-400 block text-[9px]">ALTITUDE</span>
-                <span className="text-white font-semibold">{inspected.altDeg.toFixed(1)}°</span>
+                <span className="text-slate-400 block text-[9px]">LIVE ALTITUDE</span>
+                <span className={inspected.isBelowHorizon ? 'text-amber-400 font-semibold' : 'text-white font-semibold'}>
+                  {inspected.isBelowHorizon ? 'Below Horizon' : `${inspected.altDeg.toFixed(1)}°`}
+                </span>
               </div>
               <div className="bg-slate-900 rounded-lg p-1.5 border border-slate-800">
-                <span className="text-slate-400 block text-[9px]">AZIMUTH</span>
+                <span className="text-slate-400 block text-[9px]">LIVE AZIMUTH</span>
                 <span className="text-white font-semibold">{inspected.azDeg.toFixed(1)}°</span>
               </div>
             </div>
-            <div className="text-[10px] font-mono text-amber-200 bg-slate-900/70 rounded-lg p-2 border border-slate-800">
-              {inspected.metric}
+
+            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+              {inspected.facts.map(f => (
+                <div key={f.label} className="bg-slate-900/75 rounded-lg p-1.5 border border-slate-800/90">
+                  <span className="text-slate-400 block text-[9px] uppercase">{f.label}</span>
+                  <span className="text-slate-100 font-mono font-medium truncate block" title={f.value}>
+                    {f.value}
+                  </span>
+                </div>
+              ))}
             </div>
+
             <p className="text-[11px] text-slate-300 leading-relaxed">{inspected.detail}</p>
+
+            {inspected.sisterPlanet && onSwitchPlanet && (
+              <button
+                onClick={() => {
+                  const targetPl = inspected.sisterPlanet!;
+                  setInspected(null);
+                  onSwitchPlanet(targetPl);
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-semibold text-[11px] flex items-center justify-center gap-1.5 transition shadow-lg"
+              >
+                <Eye size={13} /> Visit {inspected.sisterPlanet.name} Sky
+              </button>
+            )}
           </div>
         </div>
       )}
