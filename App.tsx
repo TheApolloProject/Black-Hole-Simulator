@@ -12,6 +12,7 @@ import {
   SCIENTIFIC_GALAXIES,
   ScientificGalaxyId,
 } from './utils/scientificGalaxiesCatalog';
+import { MappedNebula, NebulaSpectralMode } from './utils/nebulaCatalog';
 import {
   BlackHolePresetKey,
   SimulationConfig,
@@ -168,6 +169,8 @@ const App: React.FC = () => {
   const [stellarBanner, setStellarBanner] = useState<StellarCollisionEventInfo | null>(null);
   const [selectedMwSystem, setSelectedMwSystem] = useState<MappedStarSystem | null>(null);
   const [selectedMwPlanet, setSelectedMwPlanet] = useState<MappedExoplanet | null>(null);
+  const [selectedNebula, setSelectedNebula] = useState<MappedNebula | null>(null);
+  const [nebulaSpectralMode, setNebulaSpectralMode] = useState<NebulaSpectralMode>('optical');
   const [selectedLandmark, setSelectedLandmark] = useState<ExtragalacticLandmark | null>(null);
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
@@ -212,6 +215,7 @@ const App: React.FC = () => {
     setSelectedObjectId(null);
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedNebula(null);
     setSelectedLandmark(null);
     setIsTrackingSelected(false);
     setViewport({ offset: { x: 0, y: 0 }, zoom: scenario.zoom, rotation: 0 });
@@ -503,6 +507,7 @@ const App: React.FC = () => {
     setIsTrackingSelected(false);
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedNebula(null);
     setSelectedLandmark(null);
     setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
     setConfig(prev => ({ ...prev, activeGalaxyId: galaxyId, isPaused: false }));
@@ -512,6 +517,7 @@ const App: React.FC = () => {
     const meta = SCIENTIFIC_GALAXIES[galaxyId];
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedNebula(null);
     setSelectedLandmark(null);
     setViewport({
       offset: { x: -meta.deepSkyPos.x, y: -meta.deepSkyPos.y },
@@ -534,6 +540,7 @@ const App: React.FC = () => {
     (system: MappedStarSystem, planetaryScale: boolean) => {
       setSelectedMwSystem(system);
       setSelectedMwPlanet(null);
+      setSelectedNebula(null);
       setViewport({
         offset: { x: -system.pos.x, y: -system.pos.y },
         zoom: planetaryScale && system.hasConfirmedPlanets ? 225 : 42,
@@ -543,6 +550,17 @@ const App: React.FC = () => {
     []
   );
 
+  const handleJumpToNebula = useCallback((nebula: MappedNebula) => {
+    setSelectedMwSystem(null);
+    setSelectedMwPlanet(null);
+    setSelectedNebula(nebula);
+    setViewport({
+      offset: { x: -nebula.pos.x, y: -nebula.pos.y },
+      zoom: 175,
+      rotation: 0,
+    });
+  }, []);
+
   const handleResetGalacticView = useCallback(() => {
     setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
   }, []);
@@ -551,10 +569,18 @@ const App: React.FC = () => {
     if (!hit) {
       setSelectedMwSystem(null);
       setSelectedMwPlanet(null);
+      setSelectedNebula(null);
       return;
     }
+    if (hit.kind === 'nebula') {
+      setSelectedMwSystem(null);
+      setSelectedMwPlanet(null);
+      setSelectedNebula(hit.nebula);
+      return;
+    }
+    setSelectedNebula(null);
     setSelectedMwSystem(hit.system);
-    setSelectedMwPlanet(hit.kind === 'planet' ? hit.planet ?? null : null);
+    setSelectedMwPlanet(hit.kind === 'planet' ? hit.planet : null);
   }, []);
 
   const handleMilkyWayZoomBoundary = useCallback((message: string) => {
@@ -665,6 +691,8 @@ const App: React.FC = () => {
           onStellarCollision={handleStellarCollision}
           selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
           selectedMilkyWayPlanetId={selectedMwPlanet?.id ?? null}
+          selectedNebulaId={selectedNebula?.id ?? null}
+          nebulaSpectralMode={nebulaSpectralMode}
           selectedLandmarkId={selectedLandmark?.id ?? null}
           onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
           onSelectExtragalacticLandmark={setSelectedLandmark}
@@ -727,15 +755,20 @@ const App: React.FC = () => {
             zoom={viewport.zoom}
             selectedSystem={selectedMwSystem}
             selectedPlanet={selectedMwPlanet}
+            selectedNebula={selectedNebula}
             selectedLandmark={selectedLandmark}
+            nebulaSpectralMode={nebulaSpectralMode}
+            onChangeNebulaSpectralMode={setNebulaSpectralMode}
             onSelectPlanet={setSelectedMwPlanet}
             onZoomToSystem={handleJumpToMilkyWaySystem}
+            onZoomToNebula={handleJumpToNebula}
             onZoomToLandmark={handleJumpToLandmark}
             onResetGalacticView={handleResetGalacticView}
             onExitGalaxy={() => handleExitGalaxyToBackground(config.activeGalaxyId!)}
             onCloseInspector={() => {
               setSelectedMwSystem(null);
               setSelectedMwPlanet(null);
+              setSelectedNebula(null);
               setSelectedLandmark(null);
             }}
           />
@@ -796,7 +829,10 @@ const App: React.FC = () => {
           config.activeGalaxyId && handleExitGalaxyToBackground(config.activeGalaxyId)
         }
         onJumpToMilkyWaySystem={handleJumpToMilkyWaySystem}
+        onJumpToNebula={handleJumpToNebula}
         onJumpToLandmark={handleJumpToLandmark}
+        nebulaSpectralMode={nebulaSpectralMode}
+        onChangeNebulaSpectralMode={setNebulaSpectralMode}
         savedScenarios={savedScenarios}
         onSaveCustomScenario={handleSaveCustomScenario}
         onLoadCustomScenario={handleLoadCustomScenario}

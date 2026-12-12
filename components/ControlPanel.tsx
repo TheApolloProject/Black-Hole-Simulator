@@ -5,6 +5,11 @@ import { PLANET_PRESETS, PlanetPresetKey, STAR_PRESETS, StarPresetKey, PLANETARY
 import { SavedCustomScenario } from '../utils/storage';
 import { MAPPED_MILKY_WAY_SYSTEMS, MappedStarSystem } from '../utils/milkyWayCatalog';
 import {
+  MAPPED_MILKY_WAY_NEBULAE,
+  MappedNebula,
+  NebulaSpectralMode,
+} from '../utils/nebulaCatalog';
+import {
   ExtragalacticLandmark,
   SCIENTIFIC_GALAXIES,
   SCIENTIFIC_GALAXY_LIST,
@@ -25,7 +30,10 @@ interface ControlPanelProps {
   onEnterGalaxy: (galaxyId: ScientificGalaxyId) => void;
   onExitGalaxy: () => void;
   onJumpToMilkyWaySystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
+  onJumpToNebula: (nebula: MappedNebula) => void;
   onJumpToLandmark: (landmark: ExtragalacticLandmark) => void;
+  nebulaSpectralMode: NebulaSpectralMode;
+  onChangeNebulaSpectralMode: (mode: NebulaSpectralMode) => void;
   savedScenarios: SavedCustomScenario[];
   onSaveCustomScenario: (name: string) => void;
   onLoadCustomScenario: (scenario: SavedCustomScenario) => void;
@@ -51,7 +59,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onEnterGalaxy,
   onExitGalaxy,
   onJumpToMilkyWaySystem,
+  onJumpToNebula,
   onJumpToLandmark,
+  nebulaSpectralMode,
+  onChangeNebulaSpectralMode,
   savedScenarios,
   onSaveCustomScenario,
   onLoadCustomScenario,
@@ -158,14 +169,64 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       className="rounded bg-slate-800 border-slate-600 text-cyan-500 focus:ring-0"
                     />
                   </div>
+                  <div className="flex items-center justify-between text-xs text-slate-300">
+                    <span>Nebula Spectrum</span>
+                    <div className="inline-flex rounded-md bg-slate-900 p-0.5 border border-slate-700 text-[10px]">
+                      <button
+                        onClick={() => onChangeNebulaSpectralMode('optical')}
+                        className={`px-2 py-0.5 rounded transition ${
+                          nebulaSpectralMode === 'optical'
+                            ? 'bg-cyan-600 text-white font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        HST Optical
+                      </button>
+                      <button
+                        onClick={() => onChangeNebulaSpectralMode('jwst_ir')}
+                        className={`px-2 py-0.5 rounded transition ${
+                          nebulaSpectralMode === 'jwst_ir'
+                            ? 'bg-amber-600 text-white font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        JWST IR
+                      </button>
+                    </div>
+                  </div>
                   <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-300/90 pt-1">
                     {config.activeGalaxyId === 'milky_way'
-                      ? 'Galactic Navigator (Mapped Systems)'
+                      ? 'Galactic Navigator (Stars & Nebulae)'
                       : `${SCIENTIFIC_GALAXIES[config.activeGalaxyId].shortName} Mapped Landmarks`}
                   </div>
-                  <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
-                    {config.activeGalaxyId === 'milky_way'
-                      ? MAPPED_MILKY_WAY_SYSTEMS.map(sys => (
+                  <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                    {config.activeGalaxyId === 'milky_way' ? (
+                      <>
+                        <div className="text-[9px] font-mono uppercase text-teal-300/80 pt-0.5 pb-0.5">
+                          Mapped Nebulae &amp; Gas Clouds
+                        </div>
+                        {MAPPED_MILKY_WAY_NEBULAE.map(neb => (
+                          <button
+                            key={neb.id}
+                            onClick={() => onJumpToNebula(neb)}
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-teal-900/50 text-left transition"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: neb.color }}
+                              />
+                              <span className="text-[11px] text-slate-200 truncate">{neb.name}</span>
+                            </div>
+                            <span className="text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300">
+                              Cloud
+                            </span>
+                          </button>
+                        ))}
+                        <div className="text-[9px] font-mono uppercase text-cyan-300/80 pt-1.5 pb-0.5">
+                          Mapped Star &amp; Planetary Systems
+                        </div>
+                        {MAPPED_MILKY_WAY_SYSTEMS.map(sys => (
                           <button
                             key={sys.id}
                             onClick={() => onJumpToMilkyWaySystem(sys, sys.hasConfirmedPlanets)}
@@ -188,25 +249,28 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                               {sys.hasConfirmedPlanets ? `${sys.planets.length}P` : 'Star'}
                             </span>
                           </button>
-                        ))
-                      : SCIENTIFIC_GALAXIES[config.activeGalaxyId].landmarks.map(lm => (
-                          <button
-                            key={lm.id}
-                            onClick={() => onJumpToLandmark(lm)}
-                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-left transition"
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: lm.color }}
-                              />
-                              <span className="text-[11px] text-slate-200 truncate">{lm.name}</span>
-                            </div>
-                            <span className="text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                              {lm.distanceFromCoreKly === 0 ? 'Core' : `${lm.distanceFromCoreKly}kly`}
-                            </span>
-                          </button>
                         ))}
+                      </>
+                    ) : (
+                      SCIENTIFIC_GALAXIES[config.activeGalaxyId].landmarks.map(lm => (
+                        <button
+                          key={lm.id}
+                          onClick={() => onJumpToLandmark(lm)}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-left transition"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: lm.color }}
+                            />
+                            <span className="text-[11px] text-slate-200 truncate">{lm.name}</span>
+                          </div>
+                          <span className="text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                            {lm.distanceFromCoreKly === 0 ? 'Core' : `${lm.distanceFromCoreKly}kly`}
+                          </span>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>
               )}

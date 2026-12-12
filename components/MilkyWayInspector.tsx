@@ -10,15 +10,20 @@ import {
   GALAXY_OBS_RADIUS,
   ScientificGalaxyMeta,
 } from '../utils/scientificGalaxiesCatalog';
+import { MappedNebula, NebulaSpectralMode } from '../utils/nebulaCatalog';
 
 interface MilkyWayInspectorProps {
   activeGalaxy: ScientificGalaxyMeta;
   zoom: number;
   selectedSystem: MappedStarSystem | null;
   selectedPlanet: MappedExoplanet | null;
+  selectedNebula: MappedNebula | null;
   selectedLandmark: ExtragalacticLandmark | null;
+  nebulaSpectralMode: NebulaSpectralMode;
+  onChangeNebulaSpectralMode: (mode: NebulaSpectralMode) => void;
   onSelectPlanet: (planet: MappedExoplanet | null) => void;
   onZoomToSystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
+  onZoomToNebula: (nebula: MappedNebula) => void;
   onZoomToLandmark: (landmark: ExtragalacticLandmark) => void;
   onResetGalacticView: () => void;
   onExitGalaxy: () => void;
@@ -73,9 +78,13 @@ const MilkyWayInspector: React.FC<MilkyWayInspectorProps> = ({
   zoom,
   selectedSystem,
   selectedPlanet,
+  selectedNebula,
   selectedLandmark,
+  nebulaSpectralMode,
+  onChangeNebulaSpectralMode,
   onSelectPlanet,
   onZoomToSystem,
+  onZoomToNebula,
   onZoomToLandmark,
   onResetGalacticView,
   onExitGalaxy,
@@ -228,6 +237,110 @@ const MilkyWayInspector: React.FC<MilkyWayInspectorProps> = ({
           </div>
           <div className="text-[10px] text-slate-400 mt-2">
             Click any beacon on the galaxy (or use <span className="text-cyan-300">Controls → Galactic Navigator</span>) to inspect mapped landmarks.
+          </div>
+        </div>
+      )}
+
+      {/* Milky Way Selected Nebula / Molecular Gas Cloud Inspector (top-left) */}
+      {isMilkyWay && selectedNebula && (
+        <div className="absolute top-16 left-4 z-30 w-80 max-h-[calc(100vh-14rem)] overflow-y-auto bg-slate-950/92 backdrop-blur-xl border border-teal-500/50 rounded-2xl p-4 shadow-2xl text-slate-200 pointer-events-auto">
+          <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2.5">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: selectedNebula.color }}
+                />
+                <h3 className="text-sm font-semibold text-white leading-tight">
+                  {selectedNebula.name}
+                </h3>
+              </div>
+              <p className="text-[10px] font-mono text-teal-300 mt-0.5">
+                {selectedNebula.catalogId} · {selectedNebula.arm}
+              </p>
+            </div>
+            <button
+              onClick={onCloseInspector}
+              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5 text-xs">
+            <p className="text-[11px] text-slate-300 leading-relaxed">{selectedNebula.summary}</p>
+
+            {/* Optical (HST) <-> Infrared (JWST) Spectral Filter Toggle */}
+            <div className="bg-slate-900/90 rounded-xl p-2 border border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono uppercase text-slate-400">Spectral Band</span>
+              <div className="inline-flex rounded-lg bg-slate-950 p-0.5 border border-slate-700 text-[10px]">
+                <button
+                  onClick={() => onChangeNebulaSpectralMode('optical')}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    nebulaSpectralMode === 'optical'
+                      ? 'bg-cyan-600 text-white font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Optical (HST)
+                </button>
+                <button
+                  onClick={() => onChangeNebulaSpectralMode('jwst_ir')}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    nebulaSpectralMode === 'jwst_ir'
+                      ? 'bg-amber-600 text-white font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Infrared (JWST)
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="bg-slate-900/80 rounded-lg p-2 border border-slate-800">
+                <div className="text-[9px] text-slate-400 uppercase">Distance (Earth)</div>
+                <div className="font-mono text-white font-semibold">
+                  {selectedNebula.distanceEarthLy.toLocaleString()} ly
+                </div>
+              </div>
+              <div className="bg-slate-900/80 rounded-lg p-2 border border-slate-800">
+                <div className="text-[9px] text-slate-400 uppercase">Physical Span</div>
+                <div className="font-mono text-white font-semibold">
+                  ~{selectedNebula.spanLy} ly
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/60 rounded-lg p-2 border border-slate-800/80 text-[10px] text-slate-300">
+              <div className="text-[9px] uppercase text-slate-400 mb-0.5">Dominant Emission Lines</div>
+              <div className="font-mono text-teal-200">{selectedNebula.dominantEmissions}</div>
+            </div>
+
+            <div className="rounded-xl bg-amber-950/40 border border-amber-500/35 p-2.5 text-[10px] text-amber-100 flex items-start gap-2">
+              <Sparkles size={13} className="shrink-0 mt-0.5 text-amber-400" />
+              <span>{selectedNebula.protostarNote}</span>
+            </div>
+
+            <div className="text-[10px] text-slate-400">
+              <span className="text-slate-300 font-medium">Imaging Missions:</span>{' '}
+              {selectedNebula.surveySource}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => onZoomToNebula(selectedNebula)}
+                className="flex-1 py-1.5 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold transition"
+              >
+                Zoom Inside Cloud
+              </button>
+              <button
+                onClick={onResetGalacticView}
+                className="py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 text-[11px] border border-slate-800 transition"
+              >
+                Overview
+              </button>
+            </div>
           </div>
         </div>
       )}

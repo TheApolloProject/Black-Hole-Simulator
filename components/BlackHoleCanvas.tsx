@@ -37,9 +37,12 @@ import {
   disposeMilkyWayAssets,
   hitTestMilkyWay,
   findNearestMappedSystem,
+  findNearestMappedNebula,
   MilkyWayHitResult,
 } from '../utils/milkyWayRenderer';
 import { isInZoneOfAvoidance } from '../utils/milkyWayCatalog';
+import { NebulaSpectralMode } from '../utils/nebulaCatalog';
+import { disposeNebulaTextures } from '../utils/nebulaRenderer';
 import {
   ExtragalacticLandmark,
   SCIENTIFIC_GALAXIES,
@@ -73,6 +76,8 @@ interface BlackHoleCanvasProps {
   onStellarCollision?: (event: StellarCollisionEventInfo) => void;
   selectedMilkyWaySystemId?: string | null;
   selectedMilkyWayPlanetId?: string | null;
+  selectedNebulaId?: string | null;
+  nebulaSpectralMode?: NebulaSpectralMode;
   selectedLandmarkId?: string | null;
   onSelectMilkyWayTarget?: (hit: MilkyWayHitResult | null) => void;
   onSelectExtragalacticLandmark?: (landmark: ExtragalacticLandmark | null) => void;
@@ -150,6 +155,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   onStellarCollision,
   selectedMilkyWaySystemId = null,
   selectedMilkyWayPlanetId = null,
+  selectedNebulaId = null,
+  nebulaSpectralMode = 'optical',
   selectedLandmarkId = null,
   onSelectMilkyWayTarget,
   onSelectExtragalacticLandmark,
@@ -187,6 +194,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const isTrackingRef = useRef(isTrackingSelected);
   const selectedMwSystemRef = useRef(selectedMilkyWaySystemId);
   const selectedMwPlanetRef = useRef(selectedMilkyWayPlanetId);
+  const selectedNebulaRef = useRef(selectedNebulaId);
+  const nebulaSpectralRef = useRef<NebulaSpectralMode>(nebulaSpectralMode);
   const selectedLandmarkRef = useRef(selectedLandmarkId);
 
   configRef.current = config;
@@ -195,6 +204,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   isTrackingRef.current = isTrackingSelected;
   selectedMwSystemRef.current = selectedMilkyWaySystemId;
   selectedMwPlanetRef.current = selectedMilkyWayPlanetId;
+  selectedNebulaRef.current = selectedNebulaId;
+  nebulaSpectralRef.current = nebulaSpectralMode;
   selectedLandmarkRef.current = selectedLandmarkId;
 
   // Sync external mutations (spawn, scenario switch, burn, remove, reset) immediately into simulation ref
@@ -211,6 +222,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
       disposeCelestialTextures();
       disposeMilkyWayAssets();
       disposeExtragalacticAssets();
+      disposeNebulaTextures();
       if (deepSkyRef.current) {
         (Object.values(deepSkyRef.current.starSprites) as HTMLCanvasElement[]).forEach(c => {
           c.width = 0;
@@ -1066,6 +1078,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
               cfg.showLabels,
               selectedMwSystemRef.current,
               selectedMwPlanetRef.current,
+              selectedNebulaRef.current,
+              nebulaSpectralRef.current,
               toScreen
             );
           } else {
@@ -1079,6 +1093,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
               cfg.showMilkyWayOverlays,
               cfg.showLabels,
               selectedLandmarkRef.current,
+              nebulaSpectralRef.current,
               toScreen
             );
           }
@@ -2393,6 +2408,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
 
       if (config.activeGalaxyId === 'milky_way') {
         const UNMAPPED_ZOOM_CEILING = 85;
+        const MAPPED_NEBULA_MAX_ZOOM = 420;
         const MAPPED_PLANETARY_MAX_ZOOM = 1600;
 
         if (requestedZoom > UNMAPPED_ZOOM_CEILING) {
@@ -2402,8 +2418,26 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           const activeNearest =
             nearestCursor.dist <= nearestCenter.dist ? nearestCursor : nearestCenter;
 
+          const nearestNebCursor = findNearestMappedNebula(worldBefore);
+          const nearestNebCenter = findNearestMappedNebula(camCenter);
+          const activeNeb =
+            nearestNebCursor.dist <= nearestNebCenter.dist ? nearestNebCursor : nearestNebCenter;
+
           if (activeNearest.dist <= 9.5 && activeNearest.system.hasConfirmedPlanets) {
             nextZoom = Math.min(MAPPED_PLANETARY_MAX_ZOOM, requestedZoom);
+          } else if (activeNeb.dist <= 11.5) {
+            if (requestedZoom > MAPPED_NEBULA_MAX_ZOOM) {
+              nextZoom = MAPPED_NEBULA_MAX_ZOOM;
+              const nowMs = performance.now();
+              if (e.deltaY < 0 && nowMs - lastBoundaryToastRef.current > 2400) {
+                lastBoundaryToastRef.current = nowMs;
+                onMilkyWayZoomBoundary?.(
+                  `${activeNeb.nebula.name} — Mapped molecular cloud structure limit reached (switch to JWST Infrared to reveal embedded protostars).`
+                );
+              }
+            } else {
+              nextZoom = requestedZoom;
+            }
           } else {
             nextZoom = UNMAPPED_ZOOM_CEILING;
             const nowMs = performance.now();
@@ -2505,12 +2539,20 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
         const hit = hitTestMilkyWay(mx, my, viewport.zoom, milkyWayTimeRef.current, toScreenDbl);
         if (hit) {
           onSelectMilkyWayTarget?.(hit);
-          const sys = hit.system;
-          setViewport(prev => ({
-            ...prev,
-            offset: { x: -sys.pos.x, y: -sys.pos.y },
-            zoom: sys.hasConfirmedPlanets ? Math.max(prev.zoom, 230) : Math.max(prev.zoom, 42),
-          }));
+          if (hit.kind === 'nebula') {
+            setViewport(prev => ({
+              ...prev,
+              offset: { x: -hit.nebula.pos.x, y: -hit.nebula.pos.y },
+              zoom: Math.max(prev.zoom, 175),
+            }));
+          } else {
+            const sys = hit.system;
+            setViewport(prev => ({
+              ...prev,
+              offset: { x: -sys.pos.x, y: -sys.pos.y },
+              zoom: sys.hasConfirmedPlanets ? Math.max(prev.zoom, 230) : Math.max(prev.zoom, 42),
+            }));
+          }
         }
       } else {
         const lm = hitTestExtragalacticGalaxy(
