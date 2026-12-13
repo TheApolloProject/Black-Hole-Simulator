@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Crosshair,
+  Eye,
   Flame,
   RotateCcw,
   Trash2,
@@ -26,6 +27,7 @@ interface BodyInspectorProps {
   onToggleTracking: () => void;
   onBurn: (bodyId: string, factor: number) => void;
   onRemove: (bodyId: string) => void;
+  onVisitSandboxSky?: (planetId: string) => void;
   onClose: () => void;
 }
 
@@ -37,6 +39,7 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
   onToggleTracking,
   onBurn,
   onRemove,
+  onVisitSandboxSky,
   onClose,
 }) => {
   if (!body) return null;
@@ -202,6 +205,15 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
 
         {/* Camera Tracking & Orbital Maneuver Actions */}
         <div className="pt-2 border-t border-slate-800 space-y-1.5">
+          {body.type === CelestialType.PLANET && onVisitSandboxSky && (
+            <button
+              onClick={() => onVisitSandboxSky(body.id)}
+              className="w-full py-2 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white shadow-lg shadow-amber-950/50 transition"
+              title="Look up from this planet's surface/cloud deck to see the Black Hole and live sandbox bodies overhead"
+            >
+              <Eye size={13} /> Visit Planet Sky (Sandbox)
+            </button>
+          )}
           <button
             onClick={onToggleTracking}
             className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 border transition ${
