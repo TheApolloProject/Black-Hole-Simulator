@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Crosshair,
+  Eye,
   Flame,
   RotateCcw,
   Trash2,
@@ -8,7 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import { BLACK_HOLE_PRESETS, C } from '../constants';
-import { BlackHolePresetKey, CelestialObject, CelestialType } from '../types';
+import { BlackHolePresetKey, CelestialObject, CelestialType, CosmicPhenomenonKey } from '../types';
+import { COSMIC_PHENOMENA_PRESETS } from '../utils/cosmicPhenomenaCatalog';
 import {
   getEscapeVelocity,
   getOrbitalState,
@@ -25,6 +27,7 @@ interface BodyInspectorProps {
   onToggleTracking: () => void;
   onBurn: (bodyId: string, factor: number) => void;
   onRemove: (bodyId: string) => void;
+  onVisitSandboxSky?: (planetId: string) => void;
   onClose: () => void;
 }
 
@@ -36,6 +39,7 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
   onToggleTracking,
   onBurn,
   onRemove,
+  onVisitSandboxSky,
   onClose,
 }) => {
   if (!body) return null;
@@ -55,6 +59,10 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
     body.presetKey &&
     body.presetKey in BLACK_HOLE_PRESETS
       ? BLACK_HOLE_PRESETS[body.presetKey as BlackHolePresetKey]
+      : null;
+  const phenomenonCatalog =
+    body.presetKey && body.presetKey in COSMIC_PHENOMENA_PRESETS
+      ? COSMIC_PHENOMENA_PRESETS[body.presetKey as CosmicPhenomenonKey]
       : null;
 
   const stateBadge =
@@ -167,8 +175,45 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
           </div>
         )}
 
+        {/* Real Astrophysical Catalog Card for Exotic Cosmic Phenomena */}
+        {phenomenonCatalog && (
+          <div className="bg-cyan-950/35 border border-cyan-600/50 rounded-lg p-2.5 space-y-1 text-[10px] font-mono">
+            <div className="text-cyan-300 font-semibold uppercase tracking-wider">
+              {phenomenonCatalog.category} · {phenomenonCatalog.distance}
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Catalog Mass:</span>
+              <span className="text-amber-300">{phenomenonCatalog.realMassLabel}</span>
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Spin / Period:</span>
+              <span className="text-cyan-200">{phenomenonCatalog.spinOrPeriod}</span>
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Magnetic Field:</span>
+              <span className="text-fuchsia-300">{phenomenonCatalog.magneticField}</span>
+            </div>
+            <div className="flex justify-between text-slate-400">
+              <span>Jet / Luminosity:</span>
+              <span className="text-emerald-300">{phenomenonCatalog.jetSpeed}</span>
+            </div>
+            <div className="text-[9.5px] font-sans text-slate-300 pt-1 leading-relaxed border-t border-cyan-800/40">
+              {phenomenonCatalog.summary}
+            </div>
+          </div>
+        )}
+
         {/* Camera Tracking & Orbital Maneuver Actions */}
         <div className="pt-2 border-t border-slate-800 space-y-1.5">
+          {body.type === CelestialType.PLANET && onVisitSandboxSky && (
+            <button
+              onClick={() => onVisitSandboxSky(body.id)}
+              className="w-full py-2 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white shadow-lg shadow-amber-950/50 transition"
+              title="Look up from this planet's surface/cloud deck to see the Black Hole and live sandbox bodies overhead"
+            >
+              <Eye size={13} /> Visit Planet Sky (Sandbox)
+            </button>
+          )}
           <button
             onClick={onToggleTracking}
             className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 border transition ${

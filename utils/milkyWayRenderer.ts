@@ -7,6 +7,12 @@ import {
   SOL_WORLD_POS,
 } from './milkyWayCatalog';
 import { getCelestialTexture } from './celestialTextures';
+import {
+  MAPPED_MILKY_WAY_NEBULAE,
+  MappedNebula,
+  NebulaSpectralMode,
+} from './nebulaCatalog';
+import { getNebulaTexture } from './nebulaRenderer';
 import { CelestialType, Vector2 } from '../types';
 import { PLANET_PRESETS } from '../constants';
 
@@ -23,11 +29,10 @@ export interface MilkyWayAssets {
   diskStars: MilkyWayDiskStar[];
 }
 
-export interface MilkyWayHitResult {
-  kind: 'system' | 'planet';
-  system: MappedStarSystem;
-  planet?: MappedExoplanet;
-}
+export type MilkyWayHitResult =
+  | { kind: 'system'; system: MappedStarSystem }
+  | { kind: 'planet'; system: MappedStarSystem; planet: MappedExoplanet }
+  | { kind: 'nebula'; nebula: MappedNebula };
 
 const hash2 = (x: number, y: number): number => {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
@@ -293,6 +298,22 @@ export const findNearestMappedSystem = (
   return { system: best, dist: bestDist };
 };
 
+export const findNearestMappedNebula = (
+  worldPos: Vector2
+): { nebula: MappedNebula; dist: number } => {
+  let best = MAPPED_MILKY_WAY_NEBULAE[0];
+  let bestDist = Infinity;
+  for (let i = 0; i < MAPPED_MILKY_WAY_NEBULAE.length; i++) {
+    const neb = MAPPED_MILKY_WAY_NEBULAE[i];
+    const d = Math.hypot(worldPos.x - neb.pos.x, worldPos.y - neb.pos.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = neb;
+    }
+  }
+  return { nebula: best, dist: bestDist };
+};
+
 /**
  * Screen-space hit testing for mapped Milky Way star systems and their resolved planets.
  */
@@ -334,6 +355,21 @@ export const hitTestMilkyWay = (
     }
   }
   if (bestSys) return { kind: 'system', system: bestSys };
+
+  // 3. Check mapped nebulae & molecular gas clouds
+  let bestNeb: MappedNebula | null = null;
+  let bestNebDist = 26;
+  for (let i = 0; i < MAPPED_MILKY_WAY_NEBULAE.length; i++) {
+    const neb = MAPPED_MILKY_WAY_NEBULAE[i];
+    const sp = toScreen(neb.pos);
+    const d = Math.hypot(screenX - sp.x, screenY - sp.y);
+    const hitR = Math.max(16, Math.min(72, neb.visualRadius * zoom * 0.65 + 10));
+    if (d <= hitR && d < bestNebDist) {
+      bestNebDist = d;
+      bestNeb = neb;
+    }
+  }
+  if (bestNeb) return { kind: 'nebula', nebula: bestNeb };
   return null;
 };
 
@@ -355,6 +391,8 @@ export const renderMilkyWayLayer = (
   showLabels: boolean,
   selectedSystemId: string | null,
   selectedPlanetId: string | null,
+  selectedNebulaId: string | null,
+  nebulaSpectralMode: NebulaSpectralMode,
   toScreen: (v: Vector2) => Vector2
 ): void => {
   const assets = getMilkyWayAssets();
@@ -684,6 +722,72 @@ export const renderMilkyWayLayer = (
               ? 'Galactic Center'
               : 'Mapped star (no planets)';
           ctx.fillText(tag, sp.x + r + 7, sp.y + 10);
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  // 6. Mapped Nebulae & Molecular Gas Clouds (Pillars of Creation, Orion, Carina, Crab, Helix, Ring, Horsehead, Lagoon)
+  for (let i = 0; i < MAPPED_MILKY_WAY_NEBULAE.length; i++) {
+    const neb = MAPPED_MILKY_WAY_NEBULAE[i];
+    const sp = toScreen(neb.pos);
+    const nebRadiusPx = Math.max(8, neb.visualRadius * zoom);
+    if (
+      sp.x < -nebRadiusPx - 80 ||
+      sp.x > w + nebRadiusPx + 80 ||
+      sp.y < -nebRadiusPx - 80 ||
+      sp.y > h + nebRadiusPx + 80
+    ) {
+      continue;
+    }
+
+    const isSelectedNeb = neb.id === selectedNebulaId;
+
+    // Crossfade into high-detail offscreen-cached volumetric nebula texture as user zooms in
+    if (zoom >= 4.5 || isSelectedNeb) {
+      const detailAlpha = isSelectedNeb ? Math.max(0.75, Math.min(1, zoom / 12)) : Math.min(1, (zoom - 4.5) / 14);
+      const tex = getNebulaTexture(neb.archetype, neb.seed, nebulaSpectralMode);
+      const drawR = Math.max(24, neb.visualRadius * zoom);
+      ctx.save();
+      ctx.globalCompositeOperation = neb.archetype === 'dark' && nebulaSpectralMode === 'optical' ? 'source-over' : 'screen';
+      ctx.globalAlpha = detailAlpha * 0.96;
+      ctx.drawImage(tex, sp.x - drawR, sp.y - drawR, drawR * 2, drawR * 2);
+      ctx.restore();
+    }
+
+    // Subtle nebula beacon & label at galactic / mid zoom
+    if (showOverlays || isSelectedNeb) {
+      const beaconAlpha = zoom > 75 ? Math.max(0, 1 - (zoom - 75) / 60) : 1;
+      if (beaconAlpha > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = beaconAlpha;
+        const glowR = isSelectedNeb ? 16 : 11;
+        const glow = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, glowR);
+        glow.addColorStop(0, neb.color);
+        glow.addColorStop(0.5, `${neb.color}55`);
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, glowR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dashed circular cloud beacon
+        ctx.strokeStyle = isSelectedNeb ? '#ffffff' : neb.color;
+        ctx.lineWidth = isSelectedNeb ? 1.6 : 1.1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, isSelectedNeb ? 9 : 6.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (showLabels && (isSelectedNeb || neb.id === 'neb-pillars' || neb.id === 'neb-orion' || zoom >= 1.5)) {
+          ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
+          ctx.fillStyle = isSelectedNeb ? '#5eead4' : 'rgba(241, 245, 249, 0.92)';
+          ctx.fillText(neb.name, sp.x + 11, sp.y - 1);
+          ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = neb.color;
+          ctx.fillText(`Gas Cloud · ${neb.spanLy} ly`, sp.x + 11, sp.y + 10);
         }
         ctx.restore();
       }

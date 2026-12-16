@@ -8,12 +8,23 @@ export enum CelestialType {
   PLANET = 'PLANET',
   COMET = 'COMET',
   GAS_CLOUD = 'GAS_CLOUD',
-  BLACK_HOLE = 'BLACK_HOLE'
+  BLACK_HOLE = 'BLACK_HOLE',
+  QUASAR = 'QUASAR',
+  PULSAR = 'PULSAR',
+  WHITE_DWARF = 'WHITE_DWARF',
+  PROTOSTAR_JET = 'PROTOSTAR_JET',
 }
 
 export type ScaleMode = 'visual' | 'logarithmic';
 export type InteractionMode = 'pan' | 'launch';
 export type QualityTier = 'auto' | 'high' | 'balanced' | 'performance';
+export type ScientificGalaxyId =
+  | 'milky_way'
+  | 'andromeda'
+  | 'lmc'
+  | 'triangulum'
+  | 'whirlpool'
+  | 'sombrero';
 export type PlanetarySystemKey = 'SOLAR_SYSTEM' | 'KEPLER_90' | 'TRAPPIST_1';
 export type BlackHolePresetKey =
   | 'GAIA_BH1'
@@ -23,7 +34,21 @@ export type BlackHolePresetKey =
   | 'M87_STAR'
   | 'TON_618'
   | 'PHOENIX_A';
-export type LaunchBodyType = 'COMET' | 'PLANET' | 'STAR' | 'BLACK_HOLE' | PlanetarySystemKey;
+export type CosmicPhenomenonKey =
+  | 'QUASAR_3C273'
+  | 'QUASAR_J0313'
+  | 'CRAB_PULSAR'
+  | 'PSR_J1748'
+  | 'MAGNETAR_SGR1806'
+  | 'SIRIUS_B_WD'
+  | 'HH_211_JET';
+export type LaunchBodyType =
+  | 'COMET'
+  | 'PLANET'
+  | 'STAR'
+  | 'BLACK_HOLE'
+  | 'PHENOMENON'
+  | PlanetarySystemKey;
 export type ScenarioId =
   | 'binary_orbit'
   | 'oberth_slingshot'
@@ -34,7 +59,9 @@ export type ScenarioId =
 export type StellarCollisionOutcome =
   | 'BLUE_STRAGGLER'
   | 'SUPERNOVA_BH'
-  | 'HYPERVELOCITY_DISRUPTION';
+  | 'HYPERVELOCITY_DISRUPTION'
+  | 'KILONOVA'
+  | 'TYPE_IA_SUPERNOVA';
 
 export interface StellarCollisionEventInfo {
   outcome: StellarCollisionOutcome;
@@ -83,11 +110,12 @@ export interface SimulationConfig {
   interactionMode: InteractionMode;
   launchBodyType: LaunchBodyType;
   launchBlackHoleKey: BlackHolePresetKey;
+  launchPhenomenonKey: CosmicPhenomenonKey;
   qualityTier: QualityTier;
   galaxyRotationSpeed: number;
   renderMode: 'full' | 'wireframe' | 'simple';
   isPaused: boolean;
-  milkyWayMode: boolean;
+  activeGalaxyId: ScientificGalaxyId | null;
   showMilkyWayOverlays: boolean;
 }
 

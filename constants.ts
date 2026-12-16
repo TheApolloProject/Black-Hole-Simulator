@@ -27,6 +27,10 @@ export const MIN_SCREEN_RADIUS: Record<CelestialType, number> = {
   [CelestialType.COMET]: 5,
   [CelestialType.GAS_CLOUD]: 3,
   [CelestialType.BLACK_HOLE]: 12,
+  [CelestialType.QUASAR]: 14,
+  [CelestialType.PULSAR]: 8.5,
+  [CelestialType.WHITE_DWARF]: 7,
+  [CelestialType.PROTOSTAR_JET]: 10,
 };
 
 export const PLANET_PRESETS = {
