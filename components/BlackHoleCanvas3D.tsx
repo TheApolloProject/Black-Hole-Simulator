@@ -6,15 +6,18 @@ import {
   CelestialType,
   SimulationConfig,
   StellarCollisionEventInfo,
+  Vector2,
   ViewportState,
 } from '../types';
 import {
   getIscoRadius,
   getPhotonSphereRadius,
   getSchwarzschildRadius,
+  getTidalStretch,
 } from '../utils/physics';
 import {
   GravitationalWaveRipple,
+  MAX_EJECTA_PARTICLES,
   StellarEjectaParticle,
   StellarEventEffect,
   stepSimulation,
@@ -26,6 +29,14 @@ import {
   RAYMARCH_QUALITY_PROFILES,
   createBlackHoleRaymarchUniforms,
 } from '../utils/blackHoleShader3D';
+import {
+  Body3DRecord,
+  createBody3DRecord,
+  createShared3DResources,
+  disposeBody3DRecord,
+  disposeShared3DResources,
+  predictTrajectory3D,
+} from '../utils/celestial3DFactory';
 import { MAX_TRAIL_LENGTH } from '../constants';
 
 interface BlackHoleCanvas3DProps {
@@ -35,6 +46,7 @@ interface BlackHoleCanvas3DProps {
   setObjects: React.Dispatch<React.SetStateAction<CelestialObject[]>>;
   viewport: ViewportState;
   setViewport: React.Dispatch<React.SetStateAction<ViewportState>>;
+  onLaunchBody: (pos: Vector2, vel: Vector2) => void;
   selectedObjectId: string | null;
   onSelectObject: (id: string | null) => void;
   isTrackingSelected: boolean;
@@ -65,9 +77,15 @@ const PRESET_VIEWS: Record<Camera3DPreset, { theta: number; phi: number; radius:
 
 const FIXED_STEP = 1 / 60;
 const BASE_ZOOM_RADIUS = 740;
+const LAUNCH_VELOCITY_SCALE_3D = 0.055;
 
 // Build Flamm's paraboloid embedding grid geometry: y(r) = -depth * sqrt(rs * (r - rs))
-function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: number, spokes: number): THREE.BufferGeometry {
+function buildFlammFunnelGeometry(
+  rs: number,
+  outerRadius: number,
+  radialRings: number,
+  spokes: number
+): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const innerR = Math.max(rs * 1.06, 12);
@@ -77,7 +95,6 @@ function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: 
   const flammY = (r: number): number => {
     const clamped = Math.max(innerR, r);
     const val = Math.sqrt(Math.max(0, rs * (clamped - rs)));
-    // Shift so outer edge sits at y = -12 and plunges smoothly toward -maxDepth at horizon
     return -12 - maxDepth * (1 - val / Math.max(1, maxFlamm));
   };
 
@@ -85,22 +102,18 @@ function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: 
     const t = Math.max(0, Math.min(1, (r - innerR) / (outerRadius - innerR)));
     const c = new THREE.Color();
     if (t < 0.22) {
-      // Intense amber/violet horizon well
       c.setRGB(0.95 - t * 2.2, 0.42 + t * 0.6, 0.92);
     } else {
-      // Cool cyan spacetime mesh fading gently outward
       const fade = 1 - (t - 0.22) / 0.78;
       c.setRGB(0.14 * fade + 0.04, 0.58 * fade + 0.14, 0.88 * fade + 0.22);
     }
     return c;
   };
 
-  // Concentric rings (logarithmic spacing for higher detail near horizon)
   const radii: number[] = [];
   for (let i = 0; i <= radialRings; i++) {
     const u = i / radialRings;
-    const r = innerR + (outerRadius - innerR) * (u * u);
-    radii.push(r);
+    radii.push(innerR + (outerRadius - innerR) * (u * u));
   }
 
   const segsPerRing = Math.max(64, spokes * 2);
@@ -122,7 +135,6 @@ function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: 
     }
   }
 
-  // Radial geodesics plunging into the gravity well
   for (let s = 0; s < spokes; s++) {
     const angle = (s / spokes) * Math.PI * 2;
     const ca = Math.cos(angle);
@@ -132,14 +144,7 @@ function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: 
       const r1 = radii[i + 1];
       const c0 = colorAtR(r0);
       const c1 = colorAtR(r1);
-      positions.push(
-        ca * r0,
-        flammY(r0),
-        sa * r0,
-        ca * r1,
-        flammY(r1),
-        sa * r1
-      );
+      positions.push(ca * r0, flammY(r0), sa * r0, ca * r1, flammY(r1), sa * r1);
       colors.push(c0.r, c0.g, c0.b, c1.r, c1.g, c1.b);
     }
   }
@@ -150,20 +155,31 @@ function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: 
   return geom;
 }
 
-// Create a crisp flat ring in XZ plane
-function createHorizontalRing(radius: number, color: number, opacity: number, segments = 128): THREE.LineLoop {
+function createHorizontalRing(
+  radius: number,
+  color: number,
+  opacity: number,
+  segments = 128
+): THREE.LineLoop {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;
     pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius));
   }
   const geom = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-  });
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
   return new THREE.LineLoop(geom, mat);
+}
+
+function findBodyIdFromObject(obj: THREE.Object3D | null): string | null {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (typeof cur.userData?.bodyId === 'string') {
+      return cur.userData.bodyId;
+    }
+    cur = cur.parent;
+  }
+  return null;
 }
 
 const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
@@ -173,6 +189,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   setObjects,
   viewport,
   setViewport,
+  onLaunchBody,
   selectedObjectId,
   onSelectObject,
   isTrackingSelected,
@@ -188,10 +205,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [launchInclinationDeg, setLaunchInclinationDeg] = useState<number>(25);
 
   const configRef = useRef(config);
   const selectedIdRef = useRef(selectedObjectId);
   const isTrackingRef = useRef(isTrackingSelected);
+  const launchInclinationRef = useRef<number>(launchInclinationDeg);
+  const onLaunchBodyRef = useRef(onLaunchBody);
   const simObjectsRef = useRef<CelestialObject[]>(objects);
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
   const gwRipplesRef = useRef<GravitationalWaveRipple[]>([]);
@@ -224,6 +244,14 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     isTrackingRef.current = isTrackingSelected;
   }, [isTrackingSelected]);
 
+  useEffect(() => {
+    launchInclinationRef.current = launchInclinationDeg;
+  }, [launchInclinationDeg]);
+
+  useEffect(() => {
+    onLaunchBodyRef.current = onLaunchBody;
+  }, [onLaunchBody]);
+
   // Sync external mutations (spawn, scenario load, burn, remove) into live physics ref
   useEffect(() => {
     if (objectsVersion !== lastVersionRef.current) {
@@ -238,7 +266,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     }
   }, [objects, objectsVersion]);
 
-  // Apply camera preset or explicit reset
   useEffect(() => {
     const p = PRESET_VIEWS[cameraPreset];
     camTargetStateRef.current.theta = p.theta;
@@ -286,9 +313,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       e.preventDefault();
       setWebglError('WebGL graphics context was lost. Switch to 2D or reload to recover.');
     };
-    const handleContextRestored = () => {
-      setWebglError(null);
-    };
+    const handleContextRestored = () => setWebglError(null);
     glCanvas.addEventListener('webglcontextlost', handleContextLost);
     glCanvas.addEventListener('webglcontextrestored', handleContextRestored);
 
@@ -302,18 +327,19 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       40000
     );
 
-    // Subtle scientific lighting so 3D bodies have clear spherical shading
-    const ambientLight = new THREE.AmbientLight(0x475569, 0.75);
+    // Scientific lighting for lit 3D planets & rings
+    const ambientLight = new THREE.AmbientLight(0x64748b, 0.85);
     scene.add(ambientLight);
-    const diskKeyLight = new THREE.PointLight(0xffb454, 2.4, 2400, 1.3);
-    diskKeyLight.position.set(0, 28, 0);
+    const diskKeyLight = new THREE.PointLight(0xffc978, 3.2, 3200, 1.1);
+    diskKeyLight.position.set(0, 24, 0);
     scene.add(diskKeyLight);
-    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.6);
-    rimLight.position.set(-400, 320, -300);
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+    rimLight.position.set(-450, 360, -320);
     scene.add(rimLight);
 
+    const sharedRes = createShared3DResources();
+
     // 1. Fullscreen GLSL Relativistic Schwarzschild Black Hole Raymarcher
-    //    (renders lensed 360° starfield + gravitational light bending + volumetric Doppler disk)
     const initialRs = getSchwarzschildRadius(configRef.current.blackHoleMass);
     let lastBuiltRs = initialRs;
     let resolvedQuality: 'high' | 'balanced' | 'performance' =
@@ -344,7 +370,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const bhGroup = new THREE.Group();
     scene.add(bhGroup);
 
-    // Event Horizon depth-only occlusion sphere (1.0 Rs): occludes 3D bodies passing behind the shadow
     const horizonGeom = new THREE.SphereGeometry(1, 48, 36);
     const horizonMat = new THREE.MeshBasicMaterial({
       color: 0x000000,
@@ -356,7 +381,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     horizonMesh.renderOrder = -10;
     bhGroup.add(horizonMesh);
 
-    // Photon Sphere translucent shell (1.5 Rs)
     const photonShellGeom = new THREE.SphereGeometry(1.5, 32, 24);
     const photonShellMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -368,12 +392,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     photonShellMesh.scale.setScalar(initialRs);
     bhGroup.add(photonShellMesh);
 
-    // 3. Reference Rings (Event Horizon 1.0 Rs, Photon Sphere 1.5 Rs, ISCO 3.0 Rs)
+    // 3. Reference Rings (1.0 Rs, 1.5 Rs, 3.0 Rs)
     const refRingsGroup = new THREE.Group();
-    const ehRing = createHorizontalRing(1.0, 0xf43f5e, 0.7);
-    const psRing = createHorizontalRing(1.5, 0x38bdf8, 0.65);
-    const iscoRing = createHorizontalRing(3.0, 0xf59e0b, 0.55);
-    refRingsGroup.add(ehRing, psRing, iscoRing);
+    refRingsGroup.add(
+      createHorizontalRing(1.0, 0xf43f5e, 0.7),
+      createHorizontalRing(1.5, 0x38bdf8, 0.65),
+      createHorizontalRing(3.0, 0xf59e0b, 0.55)
+    );
     refRingsGroup.scale.setScalar(initialRs);
     scene.add(refRingsGroup);
 
@@ -387,15 +412,134 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const funnelLines = new THREE.LineSegments(funnelGeom, funnelMat);
     scene.add(funnelLines);
 
-    // 5. Dynamic Celestial Bodies, Orbital Trails & Velocity Vectors
+    // 5. Dynamic Celestial Bodies, Orbital Trails, Velocity Arrows & Astrophysical FX
     const bodiesGroup = new THREE.Group();
     scene.add(bodiesGroup);
     const trailsGroup = new THREE.Group();
     scene.add(trailsGroup);
     const vectorsGroup = new THREE.Group();
     scene.add(vectorsGroup);
+    const fxGroup = new THREE.Group();
+    scene.add(fxGroup);
 
-    const sharedSphereGeom = new THREE.SphereGeometry(1, 24, 20);
+    // 3D Roche-Lobe Plasma Bridge lines (rebuilt dynamically when close binaries interact)
+    const rocheGeom = new THREE.BufferGeometry();
+    const rochePositions = new Float32Array(120 * 3);
+    rocheGeom.setAttribute('position', new THREE.BufferAttribute(rochePositions, 3));
+    rocheGeom.setDrawRange(0, 0);
+    const rocheMat = new THREE.LineBasicMaterial({
+      color: 0xfb923c,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+    });
+    const rocheLines = new THREE.LineSegments(rocheGeom, rocheMat);
+    rocheLines.frustumCulled = false;
+    fxGroup.add(rocheLines);
+
+    // 3D Supernova / Kilonova / Nova Ejecta Particle Cloud
+    const ejectaPositions = new Float32Array(MAX_EJECTA_PARTICLES * 3);
+    const ejectaColors = new Float32Array(MAX_EJECTA_PARTICLES * 3);
+    const ejectaGeom = new THREE.BufferGeometry();
+    ejectaGeom.setAttribute('position', new THREE.BufferAttribute(ejectaPositions, 3));
+    ejectaGeom.setAttribute('color', new THREE.BufferAttribute(ejectaColors, 3));
+    ejectaGeom.setDrawRange(0, 0);
+    const ejectaMat = new THREE.PointsMaterial({
+      size: 14,
+      map: sharedRes.glowTexture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ejectaPoints = new THREE.Points(ejectaGeom, ejectaMat);
+    ejectaPoints.frustumCulled = false;
+    fxGroup.add(ejectaPoints);
+
+    // Reusable pools for 3D Gravitational Wave Ripples & Stellar Collision Shockwaves
+    const gwRipplePool: THREE.Mesh[] = [];
+    const gwRingGeom = new THREE.TorusGeometry(1, 0.018, 10, 72);
+    gwRingGeom.rotateX(Math.PI / 2);
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(
+        gwRingGeom,
+        new THREE.MeshBasicMaterial({
+          color: 0xa78bfa,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      m.visible = false;
+      fxGroup.add(m);
+      gwRipplePool.push(m);
+    }
+
+    const shockwavePool: THREE.Mesh[] = [];
+    const shockGeom = new THREE.SphereGeometry(1, 24, 18);
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(
+        shockGeom,
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0,
+          wireframe: false,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      m.visible = false;
+      fxGroup.add(m);
+      shockwavePool.push(m);
+    }
+
+    // 6. 3D Launch Inclination Plane Reticle & Live Predicted 3D Trajectory
+    const launchPlaneGroup = new THREE.Group();
+    const launchDiscGeom = new THREE.RingGeometry(45, 720, 72, 1);
+    launchDiscGeom.rotateX(-Math.PI / 2);
+    const launchDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.08,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const launchDiscMesh = new THREE.Mesh(launchDiscGeom, launchDiscMat);
+    const launchOuterRing = createHorizontalRing(720, 0x22d3ee, 0.32, 96);
+    const launchInnerRing = createHorizontalRing(360, 0x22d3ee, 0.2, 72);
+    launchPlaneGroup.add(launchDiscMesh, launchOuterRing, launchInnerRing);
+    launchPlaneGroup.visible = false;
+    scene.add(launchPlaneGroup);
+
+    const launchPredPositions = new Float32Array(220 * 3);
+    const launchPredGeom = new THREE.BufferGeometry();
+    launchPredGeom.setAttribute('position', new THREE.BufferAttribute(launchPredPositions, 3));
+    launchPredGeom.setDrawRange(0, 0);
+    const launchPredMat = new THREE.LineBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const launchPredLine = new THREE.Line(launchPredGeom, launchPredMat);
+    launchPredLine.frustumCulled = false;
+    launchPredLine.visible = false;
+    scene.add(launchPredLine);
+
+    const launchArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(),
+      1,
+      0x38bdf8,
+      14,
+      9
+    );
+    launchArrow.visible = false;
+    scene.add(launchArrow);
+
     const selectionRingGeom = new THREE.RingGeometry(1.45, 1.72, 48);
     const selectionRingMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -407,23 +551,42 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     selectionRingMesh.visible = false;
     scene.add(selectionRingMesh);
 
-    const bodyMeshes = new Map<string, THREE.Mesh>();
+    const bodyRecords = new Map<string, Body3DRecord>();
     const trailLines = new Map<
       string,
       { line: THREE.Line; positions: Float32Array; geom: THREE.BufferGeometry }
     >();
     const velocityArrows = new Map<string, THREE.ArrowHelper>();
 
-    // Pointer interaction (Orbit / Pan / Zoom / Click-to-Select)
+    // Pointer interaction (Orbit / Pan / Zoom / Click-to-Select / 3D Inclined Drag-to-Launch)
     let isDragging = false;
+    let isLaunching3D = false;
     let dragButton = 0;
     let pointerDownX = 0;
     let pointerDownY = 0;
     let lastX = 0;
     let lastY = 0;
     let movedDistance = 0;
+    const launchStartWorld = new THREE.Vector3();
+    const launchCurrentWorld = new THREE.Vector3();
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
+    const launchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    const updateLaunchPlaneNormal = () => {
+      const incRad = (launchInclinationRef.current * Math.PI) / 180;
+      launchPlane.normal.set(0, Math.cos(incRad), Math.sin(incRad)).normalize();
+      launchPlane.constant = 0;
+    };
+
+    const raycastToLaunchPlane = (clientX: number, clientY: number, out: THREE.Vector3): boolean => {
+      const rect = glCanvas.getBoundingClientRect();
+      ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      updateLaunchPlaneNormal();
+      return raycaster.ray.intersectPlane(launchPlane, out) !== null;
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       isDragging = true;
@@ -434,6 +597,14 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       lastY = e.clientY;
       movedDistance = 0;
       glCanvas.setPointerCapture(e.pointerId);
+
+      // Left-drag in Launch mode starts 3D inclined slingshot launch
+      if (configRef.current.interactionMode === 'launch' && e.button === 0 && !e.shiftKey) {
+        if (raycastToLaunchPlane(e.clientX, e.clientY, launchStartWorld)) {
+          isLaunching3D = true;
+          launchCurrentWorld.copy(launchStartWorld);
+        }
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -444,9 +615,52 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       lastY = e.clientY;
       movedDistance += Math.hypot(dx, dy);
 
+      if (isLaunching3D) {
+        if (raycastToLaunchPlane(e.clientX, e.clientY, launchCurrentWorld)) {
+          // Pull-back slingshot vector: vel = (start - current) * scale
+          const velWorld = new THREE.Vector3()
+            .subVectors(launchStartWorld, launchCurrentWorld)
+            .multiplyScalar(LAUNCH_VELOCITY_SCALE_3D);
+          const dragLen = launchStartWorld.distanceTo(launchCurrentWorld);
+
+          if (dragLen > 6) {
+            const dir = velWorld.clone().normalize();
+            launchArrow.visible = true;
+            launchArrow.position.copy(launchStartWorld);
+            launchArrow.setDirection(dir);
+            launchArrow.setLength(Math.min(240, dragLen * 0.85), 14, 9);
+
+            // Convert Three.js (x, y_up, z_depth) -> Sim (x, y=z_depth, z=y_up)
+            const pred = predictTrajectory3D(
+              { x: launchStartWorld.x, y: launchStartWorld.z, z: launchStartWorld.y },
+              { x: velWorld.x, y: velWorld.z, z: velWorld.y },
+              configRef.current.blackHoleMass,
+              configRef.current.enableTimeDilation,
+              200
+            );
+            const count = Math.min(pred.points.length, 220);
+            for (let i = 0; i < count; i++) {
+              launchPredPositions[i * 3] = pred.points[i].x;
+              launchPredPositions[i * 3 + 1] = pred.points[i].y;
+              launchPredPositions[i * 3 + 2] = pred.points[i].z;
+            }
+            (launchPredGeom.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+            launchPredGeom.setDrawRange(0, count);
+            launchPredMat.color.set(
+              pred.outcome === 'capture'
+                ? 0xf43f5e
+                : pred.outcome === 'escape'
+                  ? 0xf59e0b
+                  : 0x34d399
+            );
+            launchPredLine.visible = count > 1;
+          }
+        }
+        return;
+      }
+
       const camTarget = camTargetStateRef.current;
       if (dragButton === 2 || e.shiftKey) {
-        // Pan target in camera-right / camera-up plane
         if (isTrackingRef.current) onStopTracking();
         const panScale = camTarget.radius * 0.0014;
         const right = new THREE.Vector3();
@@ -455,7 +669,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         camTarget.target.addScaledVector(right, -dx * panScale);
         camTarget.target.addScaledVector(up, dy * panScale);
       } else {
-        // Spherical orbit
         camTarget.theta -= dx * 0.0065;
         camTarget.phi = Math.max(0.06, Math.min(Math.PI - 0.06, camTarget.phi - dy * 0.0065));
       }
@@ -470,17 +683,33 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         // Ignore if capture was already released
       }
 
-      // Short click without drag -> 3D raycast pick body
+      if (isLaunching3D) {
+        isLaunching3D = false;
+        launchArrow.visible = false;
+        launchPredLine.visible = false;
+        if (launchStartWorld.distanceTo(launchCurrentWorld) > 10) {
+          const velWorld = new THREE.Vector3()
+            .subVectors(launchStartWorld, launchCurrentWorld)
+            .multiplyScalar(LAUNCH_VELOCITY_SCALE_3D);
+          // Map Three.js (x, y_up, z_depth) -> Sim (x, y=z_depth, z=y_up)
+          onLaunchBodyRef.current(
+            { x: launchStartWorld.x, y: launchStartWorld.z, z: launchStartWorld.y },
+            { x: velWorld.x, y: velWorld.z, z: velWorld.y }
+          );
+          return;
+        }
+      }
+
+      // Short click without drag -> 3D raycast pick body (traversing groups/rings)
       if (movedDistance < 6 && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 6) {
         const rect = glCanvas.getBoundingClientRect();
         ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(ndc, camera);
-        const meshes = Array.from(bodyMeshes.values());
-        const hits = raycaster.intersectObjects(meshes, false);
+        const groups = Array.from(bodyRecords.values()).map(r => r.group);
+        const hits = raycaster.intersectObjects(groups, true);
         if (hits.length > 0) {
-          const hitId = hits[0].object.userData.bodyId as string | undefined;
-          onSelectObject(hitId ?? null);
+          onSelectObject(findBodyIdFromObject(hits[0].object));
         } else {
           onSelectObject(null);
         }
@@ -502,7 +731,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     glCanvas.addEventListener('wheel', onWheel, { passive: false });
     glCanvas.addEventListener('contextmenu', onContextMenu);
 
-    // Resize handling (tied to adaptive Raymarch QualityTier DPR cap)
     const handleResize = () => {
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
@@ -516,7 +744,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     handleResize();
     window.addEventListener('resize', handleResize);
 
-    // Main simulation + Three.js render loop
+    // Reusable scratch vectors (zero per-frame GC)
+    const tmpRadialDir = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const unitX = new THREE.Vector3(1, 0, 0);
+    const tmpColor = new THREE.Color();
+
     let rafId = 0;
     let lastFrameSec = 0;
     let accumulator = 0;
@@ -586,6 +819,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       horizonMat.colorWrite = isWireframe;
       raymarchQuad.visible = !isWireframe;
 
+      // Inclined Launch Plane visual reticle when in launch mode
+      launchPlaneGroup.visible = cfg.interactionMode === 'launch';
+      if (launchPlaneGroup.visible) {
+        launchPlaneGroup.rotation.x = (launchInclinationRef.current * Math.PI) / 180;
+      }
+
       const qualityProfile = RAYMARCH_QUALITY_PROFILES[resolvedQuality];
       raymarchUniforms.uRs.value = rs;
       raymarchUniforms.uTime.value = nowSec;
@@ -630,57 +869,73 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       raymarchUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
       raymarchUniforms.uCamWorld.value.copy(camera.matrixWorld);
 
-      // Sync 3D body meshes, trails, and velocity arrows
+      // Sync 3D textured bodies, tidal spaghettification, trails, and velocity arrows
       const activeIds = new Set<string>();
-      let selectedMesh: THREE.Mesh | null = null;
+      let selectedPos: THREE.Vector3 | null = null;
       let selectedRadius = 10;
 
       for (let i = 0; i < liveObjects.length; i++) {
         const obj = liveObjects[i];
         activeIds.add(obj.id);
 
-        // Coordinate mapping: sim (x, y, z) -> Three.js (x, z, y)
         const wx = obj.pos.x;
         const wy = obj.pos.z ?? 0;
         const wz = obj.pos.y;
+        const dist = Math.hypot(wx, wy, wz);
         const visualRadius =
           obj.type === CelestialType.BLACK_HOLE
-            ? Math.max(8, getSchwarzschildRadius(obj.mass))
-            : Math.max(5.5, obj.radius * (cfg.scaleMode === 'logarithmic' ? 0.9 : 1.15));
+            ? Math.max(9, getSchwarzschildRadius(obj.mass))
+            : Math.max(6, obj.radius * (cfg.scaleMode === 'logarithmic' ? 0.92 : 1.18));
 
-        let mesh = bodyMeshes.get(obj.id);
-        if (!mesh) {
-          const isEmissive =
-            obj.type === CelestialType.STAR ||
-            obj.type === CelestialType.QUASAR ||
-            obj.type === CelestialType.PULSAR ||
-            obj.type === CelestialType.WHITE_DWARF;
-          const isBh = obj.type === CelestialType.BLACK_HOLE;
-          const mat = isBh
-            ? new THREE.MeshBasicMaterial({ color: 0x05070e })
-            : isEmissive
-              ? new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color || '#fde047') })
-              : new THREE.MeshStandardMaterial({
-                  color: new THREE.Color(obj.color || '#38bdf8'),
-                  roughness: 0.55,
-                  metalness: 0.15,
-                  emissive: new THREE.Color(obj.color || '#38bdf8'),
-                  emissiveIntensity: 0.18,
-                });
-          mesh = new THREE.Mesh(sharedSphereGeom, mat);
-          mesh.userData.bodyId = obj.id;
-          bodiesGroup.add(mesh);
-          bodyMeshes.set(obj.id, mesh);
+        let record = bodyRecords.get(obj.id);
+        if (!record) {
+          record = createBody3DRecord(obj, sharedRes);
+          bodiesGroup.add(record.group);
+          bodyRecords.set(obj.id, record);
         }
-        mesh.position.set(wx, wy, wz);
-        mesh.scale.setScalar(visualRadius);
+
+        record.group.position.set(wx, wy, wz);
+
+        // Axial spin (planets rotate gently; pulsars sweep their twin beams rapidly)
+        if (record.spinNode && !cfg.isPaused) {
+          record.spinNode.rotation.y += frameDt * record.spinSpeed * Math.max(0.25, cfg.timeScale);
+        }
+
+        // Radial Tidal Stretching (Spaghettification) near the Event Horizon
+        const stretch =
+          obj.type === CelestialType.BLACK_HOLE
+            ? 1
+            : getTidalStretch(dist, rs, obj.radius);
+        if (stretch > 1.03 && dist > 1) {
+          tmpRadialDir.set(wx / dist, wy / dist, wz / dist);
+          tmpQuat.setFromUnitVectors(unitX, tmpRadialDir);
+          record.group.quaternion.copy(tmpQuat);
+          const perpScale = visualRadius / Math.sqrt(stretch);
+          record.group.scale.set(visualRadius * stretch, perpScale, perpScale);
+        } else {
+          record.group.quaternion.identity();
+          record.group.scale.setScalar(visualRadius);
+        }
+
+        // Subtle gravitational redshift glow inside 4.5 Rs for lit bodies
+        if (record.coreMesh.material instanceof THREE.MeshStandardMaterial) {
+          const redT = Math.max(0, Math.min(1, (rs * 4.5 - dist) / Math.max(1, rs * 3.5)));
+          if (redT > 0.02) {
+            tmpColor.copy(record.baseColor).lerp(new THREE.Color(0xdc2626), redT * 0.85);
+            record.coreMesh.material.emissive.copy(tmpColor);
+            record.coreMesh.material.emissiveIntensity = 0.14 + redT * 0.65;
+          } else {
+            record.coreMesh.material.emissive.copy(record.baseColor);
+            record.coreMesh.material.emissiveIntensity = 0.14;
+          }
+        }
 
         if (obj.id === selectedIdRef.current) {
-          selectedMesh = mesh;
+          selectedPos = record.group.position;
           selectedRadius = visualRadius;
         }
 
-        // Update 3D orbital trail line
+        // 3D Orbital Trail
         let trailEntry = trailLines.get(obj.id);
         if (!trailEntry) {
           const positions = new Float32Array(MAX_TRAIL_LENGTH * 3);
@@ -690,7 +945,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
           const mat = new THREE.LineBasicMaterial({
             color: new THREE.Color(obj.color || '#38bdf8'),
             transparent: true,
-            opacity: 0.52,
+            opacity: 0.56,
           });
           const line = new THREE.Line(geom, mat);
           line.frustumCulled = false;
@@ -716,7 +971,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
           trailEntry.line.visible = false;
         }
 
-        // Optional 3D velocity vector arrow
+        // 3D Velocity Vector Arrow
         let arrow = velocityArrows.get(obj.id);
         if (cfg.showVelocityVectors) {
           const vx = obj.vel.x;
@@ -727,7 +982,14 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
             const dir = new THREE.Vector3(vx / speed, vy / speed, vz / speed);
             const len = Math.min(120, Math.max(18, speed * 5.2));
             if (!arrow) {
-              arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(wx, wy, wz), len, 0x34d399, 8, 5);
+              arrow = new THREE.ArrowHelper(
+                dir,
+                new THREE.Vector3(wx, wy, wz),
+                len,
+                0x34d399,
+                8,
+                5
+              );
               vectorsGroup.add(arrow);
               velocityArrows.set(obj.id, arrow);
             } else {
@@ -745,11 +1007,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       }
 
       // Prune removed bodies
-      for (const [id, mesh] of bodyMeshes.entries()) {
+      for (const [id, rec] of bodyRecords.entries()) {
         if (!activeIds.has(id)) {
-          bodiesGroup.remove(mesh);
-          (mesh.material as THREE.Material).dispose();
-          bodyMeshes.delete(id);
+          bodiesGroup.remove(rec.group);
+          disposeBody3DRecord(rec, sharedRes.sphereGeom);
+          bodyRecords.delete(id);
         }
       }
       for (const [id, entry] of trailLines.entries()) {
@@ -767,10 +1029,120 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         }
       }
 
+      // 3D Roche-Lobe Plasma Mass-Transfer Bridges between close binary stars
+      let rocheVerts = 0;
+      for (let i = 0; i < liveObjects.length && rocheVerts < 110; i++) {
+        const a = liveObjects[i];
+        if (a.type !== CelestialType.STAR) continue;
+        for (let j = i + 1; j < liveObjects.length && rocheVerts < 110; j++) {
+          const b = liveObjects[j];
+          if (b.type !== CelestialType.STAR) continue;
+          const az0 = a.pos.z ?? 0;
+          const bz0 = b.pos.z ?? 0;
+          const d = Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y, bz0 - az0);
+          if (d < (a.radius + b.radius) * 2.55 && d > 1) {
+            const segs = 10;
+            for (let s = 0; s < segs && rocheVerts + 2 <= 120; s++) {
+              const t0 = s / segs;
+              const t1 = (s + 1) / segs;
+              const arc0 = Math.sin(t0 * Math.PI) * 10 * Math.sin(nowSec * 5 + s);
+              const arc1 = Math.sin(t1 * Math.PI) * 10 * Math.sin(nowSec * 5 + s + 1);
+              rochePositions[rocheVerts * 3] = a.pos.x + (b.pos.x - a.pos.x) * t0;
+              rochePositions[rocheVerts * 3 + 1] = az0 + (bz0 - az0) * t0 + arc0 * 0.4;
+              rochePositions[rocheVerts * 3 + 2] = a.pos.y + (b.pos.y - a.pos.y) * t0;
+              rocheVerts++;
+              rochePositions[rocheVerts * 3] = a.pos.x + (b.pos.x - a.pos.x) * t1;
+              rochePositions[rocheVerts * 3 + 1] = az0 + (bz0 - az0) * t1 + arc1 * 0.4;
+              rochePositions[rocheVerts * 3 + 2] = a.pos.y + (b.pos.y - a.pos.y) * t1;
+              rocheVerts++;
+            }
+          }
+        }
+      }
+      rocheLines.visible = rocheVerts > 0;
+      if (rocheVerts > 0) {
+        (rocheGeom.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        rocheGeom.setDrawRange(0, rocheVerts);
+      }
+
+      // 3D Gravitational Wave Ripples
+      const activeRipples: GravitationalWaveRipple[] = [];
+      let gwIdx = 0;
+      for (const rip of gwRipplesRef.current) {
+        const age = nowSec - rip.startTime;
+        const progress = age / 4.2;
+        if (progress < 1) {
+          activeRipples.push(rip);
+          if (gwIdx < gwRipplePool.length) {
+            const mesh = gwRipplePool[gwIdx++];
+            mesh.visible = true;
+            mesh.position.set(rip.x, rip.z ?? 0, rip.y);
+            mesh.scale.setScalar(Math.max(8, rip.maxRadius * progress));
+            const mat = mesh.material as THREE.MeshBasicMaterial;
+            mat.color.set(rip.color);
+            mat.opacity = (1 - progress) * 0.65;
+          }
+        }
+      }
+      gwRipplesRef.current = activeRipples;
+      for (let k = gwIdx; k < gwRipplePool.length; k++) {
+        gwRipplePool[k].visible = false;
+      }
+
+      // 3D Stellar Collision / Supernova / Kilonova Shockwave Shells
+      const activeEvents: StellarEventEffect[] = [];
+      let swIdx = 0;
+      for (const ev of stellarEventsRef.current) {
+        const age = nowSec - ev.startTime;
+        const progress = age / ev.duration;
+        if (progress < 1) {
+          activeEvents.push(ev);
+          if (swIdx < shockwavePool.length) {
+            const mesh = shockwavePool[swIdx++];
+            mesh.visible = true;
+            mesh.position.set(
+              ev.x + ev.vx * age * 0.25,
+              (ev.z ?? 0) + (ev.vz ?? 0) * age * 0.25,
+              ev.y + ev.vy * age * 0.25
+            );
+            const rShell = Math.max(10, ev.maxRadius * Math.pow(progress, 0.65));
+            mesh.scale.setScalar(rShell);
+            const mat = mesh.material as THREE.MeshBasicMaterial;
+            mat.color.set(progress < 0.35 ? ev.primaryColor : ev.secondaryColor);
+            mat.opacity = (1 - progress) * (1 - progress) * 0.42;
+          }
+        }
+      }
+      stellarEventsRef.current = activeEvents;
+      for (let k = swIdx; k < shockwavePool.length; k++) {
+        shockwavePool[k].visible = false;
+      }
+
+      // 3D Supernova / Kilonova Ejecta Particle Cloud
+      const ejecta = ejectaParticlesRef.current;
+      const eCount = Math.min(ejecta.length, MAX_EJECTA_PARTICLES);
+      for (let k = 0; k < eCount; k++) {
+        const p = ejecta[k];
+        ejectaPositions[k * 3] = p.x;
+        ejectaPositions[k * 3 + 1] = p.z ?? 0;
+        ejectaPositions[k * 3 + 2] = p.y;
+        const fade = Math.max(0, 1 - (nowSec - p.birthTime) / Math.max(0.1, p.life));
+        tmpColor.set(p.color);
+        ejectaColors[k * 3] = tmpColor.r * fade;
+        ejectaColors[k * 3 + 1] = tmpColor.g * fade;
+        ejectaColors[k * 3 + 2] = tmpColor.b * fade;
+      }
+      ejectaPoints.visible = eCount > 0;
+      if (eCount > 0) {
+        (ejectaGeom.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        (ejectaGeom.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+        ejectaGeom.setDrawRange(0, eCount);
+      }
+
       // Selection reticle facing camera
-      if (selectedMesh) {
+      if (selectedPos) {
         selectionRingMesh.visible = true;
-        selectionRingMesh.position.copy(selectedMesh.position);
+        selectionRingMesh.position.copy(selectedPos);
         selectionRingMesh.scale.setScalar(selectedRadius);
         selectionRingMesh.lookAt(camera.position);
       } else {
@@ -823,7 +1195,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       glCanvas.removeEventListener('webglcontextlost', handleContextLost);
       glCanvas.removeEventListener('webglcontextrestored', handleContextRestored);
 
-      // Dispose all GPU resources cleanly
       raymarchGeom.dispose();
       raymarchMat.dispose();
       horizonGeom.dispose();
@@ -832,7 +1203,22 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       photonShellMat.dispose();
       funnelGeom.dispose();
       funnelMat.dispose();
-      sharedSphereGeom.dispose();
+      rocheGeom.dispose();
+      rocheMat.dispose();
+      ejectaGeom.dispose();
+      ejectaMat.dispose();
+      gwRingGeom.dispose();
+      gwRipplePool.forEach(m => (m.material as THREE.Material).dispose());
+      shockGeom.dispose();
+      shockwavePool.forEach(m => (m.material as THREE.Material).dispose());
+      launchDiscGeom.dispose();
+      launchDiscMat.dispose();
+      launchOuterRing.geometry.dispose();
+      (launchOuterRing.material as THREE.Material).dispose();
+      launchInnerRing.geometry.dispose();
+      (launchInnerRing.material as THREE.Material).dispose();
+      launchPredGeom.dispose();
+      launchPredMat.dispose();
       selectionRingGeom.dispose();
       selectionRingMat.dispose();
       refRingsGroup.children.forEach(child => {
@@ -840,11 +1226,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         l.geometry.dispose();
         (l.material as THREE.Material).dispose();
       });
-      bodyMeshes.forEach(mesh => (mesh.material as THREE.Material).dispose());
+      bodyRecords.forEach(rec => disposeBody3DRecord(rec, sharedRes.sphereGeom));
       trailLines.forEach(entry => {
         entry.geom.dispose();
         (entry.line.material as THREE.Material).dispose();
       });
+      disposeShared3DResources(sharedRes);
       renderer.dispose();
     };
   }, [
@@ -861,13 +1248,63 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const rs = getSchwarzschildRadius(config.blackHoleMass);
   const ps = getPhotonSphereRadius(rs);
   const isco = getIscoRadius(rs);
+  const isLaunchMode = config.interactionMode === 'launch';
 
   return (
     <div className="w-full h-full relative select-none">
-      <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      <div
+        ref={containerRef}
+        className={`w-full h-full ${
+          isLaunchMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+        }`}
+      />
 
-      {/* 3D Camera Angle Presets & Controls Hint */}
+      {/* 3D Camera Angle Presets & Inclined 3D Launch Controls */}
       <div className="absolute left-3 bottom-24 z-30 flex flex-col gap-1.5 pointer-events-auto">
+        {isLaunchMode && (
+          <div className="bg-cyan-950/88 backdrop-blur-xl border border-cyan-500/50 rounded-xl px-3 py-2 shadow-2xl flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3 text-[10px] font-mono">
+              <span className="text-cyan-200 font-semibold uppercase tracking-wider">
+                3D Launch Orbital Inclination
+              </span>
+              <span className="text-amber-300 font-bold tabular-nums">{launchInclinationDeg}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={5}
+              value={launchInclinationDeg}
+              onChange={e => setLaunchInclinationDeg(Number(e.target.value))}
+              className="w-56 accent-cyan-400 cursor-pointer"
+              aria-label="3D Launch Orbital Inclination"
+            />
+            <div className="flex items-center justify-between text-[9px] font-mono text-cyan-200/75">
+              <button
+                onClick={() => setLaunchInclinationDeg(0)}
+                className="hover:text-white transition"
+              >
+                0° Equatorial
+              </button>
+              <button
+                onClick={() => setLaunchInclinationDeg(45)}
+                className="hover:text-white transition"
+              >
+                45° Inclined
+              </button>
+              <button
+                onClick={() => setLaunchInclinationDeg(90)}
+                className="hover:text-white transition"
+              >
+                90° Polar
+              </button>
+            </div>
+            <div className="text-[9px] font-mono text-slate-300/90">
+              Drag on cyan plane to slingshot · Right-Drag: Orbit
+            </div>
+          </div>
+        )}
+
         <div className="bg-slate-950/85 backdrop-blur-xl border border-slate-800/90 rounded-xl px-2.5 py-2 shadow-2xl flex flex-col gap-1.5">
           <div className="text-[9px] font-mono uppercase tracking-wider text-cyan-300/90 flex items-center justify-between gap-3">
             <span>3D Camera Angle</span>
