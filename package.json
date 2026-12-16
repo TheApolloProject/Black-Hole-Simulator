@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy:pages": "npm run build && npx wrangler pages deploy dist --project-name=event-horizon-black-hole-simulator"
   },
   "dependencies": {
     "lucide-react": "^0.554.0",
