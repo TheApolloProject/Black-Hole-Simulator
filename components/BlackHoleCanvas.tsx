@@ -2,8 +2,12 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { G, C, COLORS, MAX_TRAIL_LENGTH, MIN_ZOOM, MAX_ZOOM, PLANET_PRESETS, PlanetPresetKey, PLANETARY_SYSTEM_PRESETS, BLACK_HOLE_PRESETS } from '../constants';
 import {
   CelestialObject,
+  CosmicPhenomenonKey,
   PlanetarySystemKey,
+  ScientificGalaxyId,
   SimulationConfig,
+  StellarCollisionEventInfo,
+  StellarCollisionOutcome,
   Vector2,
   ViewportState,
   CelestialType,
@@ -29,6 +33,35 @@ import {
 import { getCelestialTexture, disposeCelestialTextures } from '../utils/celestialTextures';
 import { calculateLensingFast, getLensedPositionFast } from '../utils/physicsLut';
 import { TrailRingPool } from '../utils/trailPool';
+import {
+  renderMilkyWayLayer,
+  disposeMilkyWayAssets,
+  hitTestMilkyWay,
+  findNearestMappedSystem,
+  findNearestMappedNebula,
+  MilkyWayHitResult,
+} from '../utils/milkyWayRenderer';
+import { isInZoneOfAvoidance } from '../utils/milkyWayCatalog';
+import { NebulaSpectralMode } from '../utils/nebulaCatalog';
+import { disposeNebulaTextures } from '../utils/nebulaRenderer';
+import { COSMIC_PHENOMENA_PRESETS } from '../utils/cosmicPhenomenaCatalog';
+
+const isMassiveAttractorType = (t: CelestialType): boolean =>
+  t === CelestialType.STAR ||
+  t === CelestialType.QUASAR ||
+  t === CelestialType.PULSAR ||
+  t === CelestialType.WHITE_DWARF ||
+  t === CelestialType.PROTOSTAR_JET;
+import {
+  ExtragalacticLandmark,
+  SCIENTIFIC_GALAXIES,
+  getScientificGalaxyByDeepSkyId,
+} from '../utils/scientificGalaxiesCatalog';
+import {
+  renderExtragalacticLayer,
+  hitTestExtragalacticGalaxy,
+  disposeExtragalacticAssets,
+} from '../utils/scientificGalaxyRenderer';
 
 // LUT-accelerated gravitational lensing (Float32Array precomputed deflection & magnification)
 const calculateLensing = calculateLensingFast;
@@ -49,6 +82,17 @@ interface BlackHoleCanvasProps {
   onFpsUpdate?: (fps: number) => void;
   onQualityUpdate?: (tier: 'high' | 'balanced' | 'performance') => void;
   onBlackHoleMerger?: (addedMass: number, mergedName: string) => void;
+  onStellarCollision?: (event: StellarCollisionEventInfo) => void;
+  selectedMilkyWaySystemId?: string | null;
+  selectedMilkyWayPlanetId?: string | null;
+  selectedNebulaId?: string | null;
+  nebulaSpectralMode?: NebulaSpectralMode;
+  selectedLandmarkId?: string | null;
+  onSelectMilkyWayTarget?: (hit: MilkyWayHitResult | null) => void;
+  onSelectExtragalacticLandmark?: (landmark: ExtragalacticLandmark | null) => void;
+  onMilkyWayZoomBoundary?: (message: string) => void;
+  onEnterGalaxy?: (galaxyId: ScientificGalaxyId) => void;
+  onExitGalaxyToBackground?: (galaxyId: ScientificGalaxyId) => void;
 }
 
 interface AccretionFilament {
@@ -75,6 +119,31 @@ interface GravitationalWaveRipple {
   color: string;
 }
 
+interface StellarEventEffect {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  startTime: number;
+  duration: number;
+  maxRadius: number;
+  outcome: StellarCollisionOutcome;
+  primaryColor: string;
+  secondaryColor: string;
+}
+
+interface StellarEjectaParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  birthTime: number;
+  life: number;
+  size: number;
+  color: string;
+}
+
+const MAX_EJECTA_PARTICLES = 240;
 const LAUNCH_VELOCITY_SCALE = 0.055;
 
 const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
@@ -92,6 +161,17 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   onFpsUpdate,
   onQualityUpdate,
   onBlackHoleMerger,
+  onStellarCollision,
+  selectedMilkyWaySystemId = null,
+  selectedMilkyWayPlanetId = null,
+  selectedNebulaId = null,
+  nebulaSpectralMode = 'optical',
+  selectedLandmarkId = null,
+  onSelectMilkyWayTarget,
+  onSelectExtragalacticLandmark,
+  onMilkyWayZoomBoundary,
+  onEnterGalaxy,
+  onExitGalaxyToBackground,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -103,9 +183,13 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const deepSkyRef = useRef<DeepSkyCatalog | null>(null);
   const accretionFilaments = useRef<AccretionFilament[]>([]);
   const gwRipplesRef = useRef<GravitationalWaveRipple[]>([]);
+  const stellarEventsRef = useRef<StellarEventEffect[]>([]);
+  const ejectaParticlesRef = useRef<StellarEjectaParticle[]>([]);
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
   const diskAngleRef = useRef(0);
   const galaxyRotationAccumulator = useRef(0);
+  const milkyWayTimeRef = useRef(0);
+  const lastBoundaryToastRef = useRef(0);
   const lastFrameTimeRef = useRef(0);
   const physicsAccumulatorRef = useRef(0);
   const lastTelemetrySyncRef = useRef(0);
@@ -117,11 +201,21 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const viewportRef = useRef(viewport);
   const selectedIdRef = useRef(selectedObjectId);
   const isTrackingRef = useRef(isTrackingSelected);
+  const selectedMwSystemRef = useRef(selectedMilkyWaySystemId);
+  const selectedMwPlanetRef = useRef(selectedMilkyWayPlanetId);
+  const selectedNebulaRef = useRef(selectedNebulaId);
+  const nebulaSpectralRef = useRef<NebulaSpectralMode>(nebulaSpectralMode);
+  const selectedLandmarkRef = useRef(selectedLandmarkId);
 
   configRef.current = config;
   viewportRef.current = viewport;
   selectedIdRef.current = selectedObjectId;
   isTrackingRef.current = isTrackingSelected;
+  selectedMwSystemRef.current = selectedMilkyWaySystemId;
+  selectedMwPlanetRef.current = selectedMilkyWayPlanetId;
+  selectedNebulaRef.current = selectedNebulaId;
+  nebulaSpectralRef.current = nebulaSpectralMode;
+  selectedLandmarkRef.current = selectedLandmarkId;
 
   // Sync external mutations (spawn, scenario switch, burn, remove, reset) immediately into simulation ref
   useEffect(() => {
@@ -135,6 +229,9 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     return () => {
       trailPoolRef.current.clear();
       disposeCelestialTextures();
+      disposeMilkyWayAssets();
+      disposeExtragalacticAssets();
+      disposeNebulaTextures();
       if (deepSkyRef.current) {
         (Object.values(deepSkyRef.current.starSprites) as HTMLCanvasElement[]).forEach(c => {
           c.width = 0;
@@ -231,13 +328,49 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
   const stepSimulationFixed = useCallback(
     (fixedDt: number) => {
       const cfg = configRef.current;
-      if (cfg.isPaused) return;
+      if (cfg.isPaused || cfg.activeGalaxyId !== null) return;
 
       const baseDt = fixedDt * cfg.timeScale;
       const rs = getSchwarzschildRadius(cfg.blackHoleMass);
       const bhMu = G * cfg.blackHoleMass;
       const nowSec = performance.now() / 1000;
       const pendingCentralMergers: Array<{ addedMass: number; name: string }> = [];
+      const pendingStellarEvents: StellarCollisionEventInfo[] = [];
+
+      const spawnEjectaBurst = (
+        cx: number,
+        cy: number,
+        baseVx: number,
+        baseVy: number,
+        count: number,
+        minSpeed: number,
+        maxSpeed: number,
+        colors: string[],
+        minLife: number,
+        maxLife: number,
+        minSize: number,
+        maxSize: number
+      ) => {
+        const pool = ejectaParticlesRef.current;
+        for (let k = 0; k < count; k++) {
+          const angle = (k / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          const speed = minSpeed + Math.random() * (maxSpeed - minSpeed);
+          const p: StellarEjectaParticle = {
+            x: cx + Math.cos(angle) * (4 + Math.random() * 10),
+            y: cy + Math.sin(angle) * (4 + Math.random() * 10),
+            vx: baseVx + Math.cos(angle) * speed,
+            vy: baseVy + Math.sin(angle) * speed,
+            birthTime: nowSec,
+            life: minLife + Math.random() * (maxLife - minLife),
+            size: minSize + Math.random() * (maxSize - minSize),
+            color: colors[k % colors.length],
+          };
+          if (pool.length >= MAX_EJECTA_PARTICLES) {
+            pool.shift();
+          }
+          pool.push(p);
+        }
+      };
 
       const computeAcc = (
         px: number,
@@ -275,8 +408,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           .map(b => ({ id: b.id, x: b.pos.x, y: b.pos.y, mass: b.mass, softening: 40 }));
 
         const starsBefore = currentObjects
-          .filter(o => o.type === CelestialType.STAR && o.mass > 0)
-          .map(s => ({ id: s.id, x: s.pos.x, y: s.pos.y, mass: s.mass, softening: 12 }));
+          .filter(o => isMassiveAttractorType(o.type) && o.mass > 0)
+          .map(s => ({ id: s.id, x: s.pos.x, y: s.pos.y, mass: s.mass, softening: 14 }));
 
         const nextBhMap = new Map<string, { x: number; y: number; mass: number; softening: number }>();
         const afterBhs = currentObjects.map(obj => {
@@ -366,12 +499,14 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
 
         const bhsAfter = Array.from(nextBhMap.entries()).map(([id, b]) => ({ id, ...b }));
         const nextStarMap = new Map<string, { x: number; y: number; mass: number; softening: number }>();
+        const starAttractorsBefore = [...secondaryBhsBefore, ...starsBefore];
 
-        const updatedStars = afterBhs.map(obj => {
+        // First pass: predict star positions with mutual star-star + BH gravity (Verlet step 1)
+        const starStep1 = afterBhs.map(obj => {
           if (mergedIds.has(obj.id)) {
             return { ...obj, type: CelestialType.GAS_CLOUD, radius: 0, mass: 0 };
           }
-          if (obj.type !== CelestialType.STAR) return obj;
+          if (!isMassiveAttractorType(obj.type)) return obj;
           const dist = Math.hypot(obj.pos.x, obj.pos.y);
           if (dist < rs) {
             return { ...obj, type: CelestialType.GAS_CLOUD, radius: 0, mass: 0 };
@@ -386,7 +521,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
             ? subDt * getTimeDilationFactor(dist, rs)
             : subDt;
 
-          const { ax: ax1, ay: ay1 } = computeAcc(obj.pos.x, obj.pos.y, secondaryBhsBefore, obj.id);
+          const { ax: ax1, ay: ay1 } = computeAcc(obj.pos.x, obj.pos.y, starAttractorsBefore, obj.id);
           const newPos = {
             x: obj.pos.x + obj.vel.x * dt + 0.5 * ax1 * dt * dt,
             y: obj.pos.y + obj.vel.y * dt + 0.5 * ay1 * dt * dt,
@@ -394,24 +529,461 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           if (Math.hypot(newPos.x, newPos.y) < rs) {
             return { ...obj, type: CelestialType.GAS_CLOUD, radius: 0, mass: 0 };
           }
-          const { ax: ax2, ay: ay2 } = computeAcc(newPos.x, newPos.y, bhsAfter, obj.id);
-          const newVel = {
-            x: obj.vel.x + 0.5 * (ax1 + ax2) * dt,
-            y: obj.vel.y + 0.5 * (ay1 + ay2) * dt,
+          nextStarMap.set(obj.id, { x: newPos.x, y: newPos.y, mass: obj.mass, softening: 18 });
+          return { ...obj, pos: newPos, _ax1: ax1, _ay1: ay1, _dt: dt, _oldPos: obj.pos } as CelestialObject & {
+            _ax1?: number;
+            _ay1?: number;
+            _dt?: number;
+            _oldPos?: Vector2;
           };
-          if (recordTrail) trailPoolRef.current.push(obj.id, obj.pos.x, obj.pos.y);
-          nextStarMap.set(obj.id, { x: newPos.x, y: newPos.y, mass: obj.mass, softening: 12 });
-          return { ...obj, pos: newPos, vel: newVel };
         });
 
+        const starsMid = Array.from(nextStarMap.entries()).map(([id, s]) => ({ id, ...s }));
+        const starAttractorsAfter = [...bhsAfter, ...starsMid];
+
+        // Second pass: complete Verlet velocity update using updated companion star positions
+        const updatedStars: CelestialObject[] = starStep1.map(raw => {
+          const obj = raw as CelestialObject & {
+            _ax1?: number;
+            _ay1?: number;
+            _dt?: number;
+            _oldPos?: Vector2;
+          };
+          if (!isMassiveAttractorType(obj.type) || obj._dt === undefined) return obj;
+          const { ax: ax2, ay: ay2 } = computeAcc(obj.pos.x, obj.pos.y, starAttractorsAfter, obj.id);
+          const newVel = {
+            x: obj.vel.x + 0.5 * ((obj._ax1 ?? 0) + ax2) * obj._dt,
+            y: obj.vel.y + 0.5 * ((obj._ay1 ?? 0) + ay2) * obj._dt,
+          };
+          if (recordTrail && obj._oldPos) {
+            trailPoolRef.current.push(obj.id, obj._oldPos.x, obj._oldPos.y);
+          }
+          return {
+            id: obj.id,
+            name: obj.name,
+            presetKey: obj.presetKey,
+            type: obj.type,
+            pos: obj.pos,
+            vel: newVel,
+            mass: obj.mass,
+            radius: obj.radius,
+            color: obj.color,
+            trail: obj.trail,
+          };
+        });
+
+        // Pairwise Star-Star Astrophysics: Roche-Lobe Mass Transfer, Tidal Dissipation & Stellar Collisions
+        const removedStarIds = new Set<string>();
+        for (let i = 0; i < updatedStars.length; i++) {
+          const a = updatedStars[i];
+          if (a.type !== CelestialType.STAR || a.mass <= 0 || removedStarIds.has(a.id)) continue;
+          for (let j = i + 1; j < updatedStars.length; j++) {
+            const b = updatedStars[j];
+            if (b.type !== CelestialType.STAR || b.mass <= 0 || removedStarIds.has(b.id)) continue;
+
+            const dx = b.pos.x - a.pos.x;
+            const dy = b.pos.y - a.pos.y;
+            const dist = Math.hypot(dx, dy);
+            const sumR = a.radius + b.radius;
+            const contactDist = sumR * 0.9;
+            const rocheDist = sumR * 2.45;
+
+            if (dist < contactDist) {
+              // STELLAR COLLISION! Classify outcome by combined mass & impact velocity vs escape velocity
+              const totalMass = a.mass + b.mass;
+              const mx = (a.pos.x * a.mass + b.pos.x * b.mass) / totalMass;
+              const my = (a.pos.y * a.mass + b.pos.y * b.mass) / totalMass;
+              const mvx = (a.vel.x * a.mass + b.vel.x * b.mass) / totalMass;
+              const mvy = (a.vel.y * a.mass + b.vel.y * b.mass) / totalMass;
+              const vRel = Math.hypot(a.vel.x - b.vel.x, a.vel.y - b.vel.y);
+              const vEsc = Math.sqrt((2 * G * totalMass) / Math.max(12, sumR));
+              const nameA = a.name || 'Star';
+              const nameB = b.name || 'Companion';
+
+              if (totalMass >= 75) {
+                // 1. Core-Collapse / Pair-Instability Supernova -> Stellar-Mass Black Hole Remnant
+                const bhMass = Math.max(7.5, Math.min(24, totalMass * 0.16));
+                const bhRadius = Math.max(12, getSchwarzschildRadius(bhMass));
+                updatedStars[i] = {
+                  ...a,
+                  type: CelestialType.BLACK_HOLE,
+                  name: `SN Remnant BH`,
+                  presetKey: undefined,
+                  mass: bhMass,
+                  radius: bhRadius,
+                  color: '#38bdf8',
+                  pos: { x: mx, y: my },
+                  vel: { x: mvx, y: mvy },
+                };
+                removedStarIds.add(b.id);
+                nextStarMap.delete(a.id);
+                nextStarMap.delete(b.id);
+                nextBhMap.set(a.id, { x: mx, y: my, mass: bhMass, softening: 40 });
+
+                stellarEventsRef.current.push({
+                  x: mx,
+                  y: my,
+                  vx: mvx,
+                  vy: mvy,
+                  startTime: nowSec,
+                  duration: 5.5,
+                  maxRadius: Math.max(260, sumR * 6.5),
+                  outcome: 'SUPERNOVA_BH',
+                  primaryColor: '#e0f2fe',
+                  secondaryColor: '#f97316',
+                });
+                gwRipplesRef.current.push({
+                  x: mx,
+                  y: my,
+                  startTime: nowSec,
+                  maxRadius: Math.max(380, sumR * 9),
+                  color: '#38bdf8',
+                });
+                spawnEjectaBurst(
+                  mx,
+                  my,
+                  mvx,
+                  mvy,
+                  64,
+                  8,
+                  34,
+                  ['#ffffff', '#bae6fd', '#fde047', '#fb923c', '#ef4444'],
+                  2.8,
+                  6.2,
+                  1.6,
+                  4.2
+                );
+                pendingStellarEvents.push({
+                  outcome: 'SUPERNOVA_BH',
+                  title: `CORE-COLLAPSE SUPERNOVA · ${nameA} + ${nameB}`,
+                  detail: `Collapsed core formed a ${bhMass.toFixed(1)} M☉ Black Hole (~${Math.round(totalMass - bhMass)} M☉ envelope ejected)`,
+                  accentColor: 'cyan',
+                });
+              } else if (vRel >= vEsc * 1.35) {
+                // 2. Hypervelocity Catastrophic Disruption
+                const fullDisruption = vRel >= vEsc * 1.85;
+                if (fullDisruption) {
+                  removedStarIds.add(a.id);
+                  removedStarIds.add(b.id);
+                  nextStarMap.delete(a.id);
+                  nextStarMap.delete(b.id);
+                } else {
+                  const coreMass = Math.max(5, totalMass * 0.35);
+                  const coreRadius = Math.max(
+                    10,
+                    Math.cbrt(a.radius * a.radius * a.radius + b.radius * b.radius * b.radius) * 0.52
+                  );
+                  updatedStars[i] = {
+                    ...a,
+                    name: `Stripped Core`,
+                    presetKey: 'SIRIUS',
+                    mass: coreMass,
+                    radius: coreRadius,
+                    color: '#e0f2fe',
+                    pos: { x: mx, y: my },
+                    vel: { x: mvx, y: mvy },
+                  };
+                  removedStarIds.add(b.id);
+                  nextStarMap.set(a.id, { x: mx, y: my, mass: coreMass, softening: 18 });
+                  nextStarMap.delete(b.id);
+                }
+
+                stellarEventsRef.current.push({
+                  x: mx,
+                  y: my,
+                  vx: mvx,
+                  vy: mvy,
+                  startTime: nowSec,
+                  duration: 4.0,
+                  maxRadius: Math.max(210, sumR * 5.4),
+                  outcome: 'HYPERVELOCITY_DISRUPTION',
+                  primaryColor: '#fef08a',
+                  secondaryColor: '#f43f5e',
+                });
+                spawnEjectaBurst(
+                  mx,
+                  my,
+                  mvx,
+                  mvy,
+                  52,
+                  12,
+                  Math.max(26, vRel * 0.95),
+                  ['#fef08a', '#fb923c', '#f43f5e', a.color, b.color],
+                  2.2,
+                  5.0,
+                  1.5,
+                  3.8
+                );
+                pendingStellarEvents.push({
+                  outcome: 'HYPERVELOCITY_DISRUPTION',
+                  title: `HYPERVELOCITY DISRUPTION · ${nameA} × ${nameB}`,
+                  detail: fullDisruption
+                    ? `Impact (${(vRel / vEsc).toFixed(1)}× v_esc) exceeded binding energy — both stars shredded into plasma`
+                    : `High-energy grazing impact (${(vRel / vEsc).toFixed(1)}× v_esc) stripped envelopes into plasma ejecta`,
+                  accentColor: 'amber',
+                });
+              } else {
+                // 3. Blue Straggler Coalescence / Luminous Red Nova
+                const mergedMass = totalMass * 0.94;
+                const mergedRadius = Math.min(
+                  42,
+                  Math.cbrt(a.radius * a.radius * a.radius + b.radius * b.radius * b.radius) * 0.92
+                );
+                const isBlueSupergiant = mergedMass >= 36;
+                updatedStars[i] = {
+                  ...a,
+                  name: `Blue Straggler`,
+                  presetKey: isBlueSupergiant ? 'RIGEL' : 'SIRIUS',
+                  mass: mergedMass,
+                  radius: mergedRadius,
+                  color: isBlueSupergiant ? '#60a5fa' : '#bae6fd',
+                  pos: { x: mx, y: my },
+                  vel: { x: mvx, y: mvy },
+                };
+                removedStarIds.add(b.id);
+                nextStarMap.set(a.id, { x: mx, y: my, mass: mergedMass, softening: 18 });
+                nextStarMap.delete(b.id);
+
+                stellarEventsRef.current.push({
+                  x: mx,
+                  y: my,
+                  vx: mvx,
+                  vy: mvy,
+                  startTime: nowSec,
+                  duration: 4.2,
+                  maxRadius: Math.max(190, sumR * 4.8),
+                  outcome: 'BLUE_STRAGGLER',
+                  primaryColor: '#93c5fd',
+                  secondaryColor: '#fb923c',
+                });
+                spawnEjectaBurst(
+                  mx,
+                  my,
+                  mvx,
+                  mvy,
+                  38,
+                  5,
+                  18,
+                  ['#e0f2fe', '#93c5fd', '#fdba74', '#f97316'],
+                  2.4,
+                  4.8,
+                  1.4,
+                  3.2
+                );
+                pendingStellarEvents.push({
+                  outcome: 'BLUE_STRAGGLER',
+                  title: `LUMINOUS RED NOVA · Blue Straggler Formed`,
+                  detail: `${nameA} + ${nameB} coalesced (${mergedMass.toFixed(1)} M☉) — fresh core hydrogen reignited hotter blue surface`,
+                  accentColor: 'blue',
+                });
+              }
+              break;
+            } else if (dist < rocheDist && dist > 1) {
+              // PRE-COLLISION ROCHE LOBE OVERFLOW & TIDAL DISSIPATION
+              const nx = dx / dist;
+              const ny = dy / dist;
+              // Gently damp relative radial velocity via tidal friction so close binaries inspiral naturally
+              const rvx = b.vel.x - a.vel.x;
+              const rvy = b.vel.y - a.vel.y;
+              const radialSpeed = rvx * nx + rvy * ny;
+              const proximity = 1 - (dist - contactDist) / Math.max(1, rocheDist - contactDist);
+              const damp = 1 - Math.min(0.06, 0.028 * proximity * subDt * 60);
+              const deltaRadial = radialSpeed * (1 - damp);
+              const totalM = a.mass + b.mass;
+              const fracA = b.mass / totalM;
+              const fracB = a.mass / totalM;
+
+              a.vel = {
+                x: a.vel.x + nx * deltaRadial * fracA,
+                y: a.vel.y + ny * deltaRadial * fracA,
+              };
+              b.vel = {
+                x: b.vel.x - nx * deltaRadial * fracB,
+                y: b.vel.y - ny * deltaRadial * fracB,
+              };
+
+              // Mass transfer from the star with lower surface gravity (higher R / M^0.35) to its companion
+              const fillA = a.radius / Math.pow(Math.max(1, a.mass), 0.35);
+              const fillB = b.radius / Math.pow(Math.max(1, b.mass), 0.35);
+              const donor = fillA >= fillB ? a : b;
+              const accretor = fillA >= fillB ? b : a;
+              const transferRate = 0.09 * proximity * subDt;
+              const dm = Math.min(donor.mass * transferRate, Math.max(0, donor.mass - 4.5));
+              if (dm > 0.0005) {
+                const newAccMass = accretor.mass + dm;
+                // Momentum conservation during mass transfer
+                accretor.vel = {
+                  x: (accretor.vel.x * accretor.mass + donor.vel.x * dm) / newAccMass,
+                  y: (accretor.vel.y * accretor.mass + donor.vel.y * dm) / newAccMass,
+                };
+                donor.mass -= dm;
+                accretor.mass = newAccMass;
+                donor.radius = Math.max(9, donor.radius * Math.pow(donor.mass / (donor.mass + dm), 0.22));
+                accretor.radius = Math.min(54, accretor.radius * Math.pow(newAccMass / (newAccMass - dm), 0.16));
+                nextStarMap.set(a.id, { x: a.pos.x, y: a.pos.y, mass: a.mass, softening: 18 });
+                nextStarMap.set(b.id, { x: b.pos.x, y: b.pos.y, mass: b.mass, softening: 18 });
+              }
+            }
+          }
+        }
+
+        // Pairwise Exotic Compact Object Collisions: Pulsar+Pulsar -> Kilonova (GW170817) & White Dwarf+White Dwarf -> Type Ia Supernova
+        for (let i = 0; i < updatedStars.length; i++) {
+          const a = updatedStars[i];
+          if (
+            (a.type !== CelestialType.PULSAR && a.type !== CelestialType.WHITE_DWARF) ||
+            a.mass <= 0 ||
+            removedStarIds.has(a.id)
+          ) {
+            continue;
+          }
+          for (let j = i + 1; j < updatedStars.length; j++) {
+            const b = updatedStars[j];
+            if (b.type !== a.type || b.mass <= 0 || removedStarIds.has(b.id)) continue;
+            const d = Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y);
+            const sumR = a.radius + b.radius;
+            if (d >= sumR * 1.15) continue;
+
+            const totalMass = a.mass + b.mass;
+            const mx = (a.pos.x * a.mass + b.pos.x * b.mass) / totalMass;
+            const my = (a.pos.y * a.mass + b.pos.y * b.mass) / totalMass;
+            const mvx = (a.vel.x * a.mass + b.vel.x * b.mass) / totalMass;
+            const mvy = (a.vel.y * a.mass + b.vel.y * b.mass) / totalMass;
+
+            if (a.type === CelestialType.PULSAR) {
+              // Binary Neutron Star Merger -> KILONOVA (GW170817-class) + Stellar-Mass Black Hole
+              const bhMass = Math.max(8, Math.min(20, totalMass * 0.45));
+              updatedStars[i] = {
+                ...a,
+                type: CelestialType.BLACK_HOLE,
+                name: 'Kilonova Remnant BH',
+                presetKey: undefined,
+                mass: bhMass,
+                radius: Math.max(12, getSchwarzschildRadius(bhMass)),
+                color: '#38bdf8',
+                pos: { x: mx, y: my },
+                vel: { x: mvx, y: mvy },
+              };
+              removedStarIds.add(b.id);
+              nextStarMap.delete(a.id);
+              nextStarMap.delete(b.id);
+              nextBhMap.set(a.id, { x: mx, y: my, mass: bhMass, softening: 40 });
+
+              stellarEventsRef.current.push({
+                x: mx,
+                y: my,
+                vx: mvx,
+                vy: mvy,
+                startTime: nowSec,
+                duration: 5.8,
+                maxRadius: Math.max(300, sumR * 12),
+                outcome: 'KILONOVA',
+                primaryColor: '#38bdf8',
+                secondaryColor: '#f59e0b',
+              });
+              gwRipplesRef.current.push({
+                x: mx,
+                y: my,
+                startTime: nowSec,
+                maxRadius: Math.max(460, sumR * 18),
+                color: '#22d3ee',
+              });
+              spawnEjectaBurst(
+                mx,
+                my,
+                mvx,
+                mvy,
+                72,
+                10,
+                38,
+                ['#ffffff', '#38bdf8', '#c084fc', '#fbbf24', '#f97316', '#f43f5e'],
+                3.0,
+                6.5,
+                1.6,
+                4.2
+              );
+              pendingStellarEvents.push({
+                outcome: 'KILONOVA',
+                title: `KILONOVA MERGER (GW170817-CLASS) · ${a.name || 'Pulsar'} + ${b.name || 'Pulsar'}`,
+                detail: `Binary neutron star merger forged r-process heavy elements (gold/platinum), emitted a GW chirp & collapsed into a ${bhMass.toFixed(1)} M☉ Black Hole`,
+                accentColor: 'cyan',
+              });
+              break;
+            } else {
+              // Binary White Dwarf Merger -> Type Ia Thermonuclear Supernova (Complete Disruption)
+              removedStarIds.add(a.id);
+              removedStarIds.add(b.id);
+              nextStarMap.delete(a.id);
+              nextStarMap.delete(b.id);
+
+              stellarEventsRef.current.push({
+                x: mx,
+                y: my,
+                vx: mvx,
+                vy: mvy,
+                startTime: nowSec,
+                duration: 5.0,
+                maxRadius: Math.max(280, sumR * 13),
+                outcome: 'TYPE_IA_SUPERNOVA',
+                primaryColor: '#e0f2fe',
+                secondaryColor: '#fb923c',
+              });
+              spawnEjectaBurst(
+                mx,
+                my,
+                mvx,
+                mvy,
+                64,
+                12,
+                36,
+                ['#ffffff', '#bae6fd', '#fde047', '#fb923c'],
+                2.8,
+                5.6,
+                1.5,
+                3.8
+              );
+              pendingStellarEvents.push({
+                outcome: 'TYPE_IA_SUPERNOVA',
+                title: `TYPE Ia THERMONUCLEAR SUPERNOVA · Chandrasekhar Limit Exceeded`,
+                detail: `Binary white dwarf merger detonated completely with zero central remnant — standard candle luminosity peak`,
+                accentColor: 'amber',
+              });
+              break;
+            }
+          }
+        }
+
         const starsAfter = Array.from(nextStarMap.entries()).map(([id, s]) => ({ id, ...s }));
+        const bhsFinal = Array.from(nextBhMap.entries()).map(([id, b]) => ({ id, ...b }));
         const allAttractorsBefore = [...secondaryBhsBefore, ...starsBefore];
-        const allAttractorsAfter = [...bhsAfter, ...starsAfter];
+        const allAttractorsAfter = [...bhsFinal, ...starsAfter];
+
+        // Advect active supernova/nova ejecta particles under central black hole gravity
+        if (ejectaParticlesRef.current.length > 0) {
+          const nextParticles: StellarEjectaParticle[] = [];
+          for (let k = 0; k < ejectaParticlesRef.current.length; k++) {
+            const p = ejectaParticlesRef.current[k];
+            if (nowSec - p.birthTime >= p.life) continue;
+            const r2 = p.x * p.x + p.y * p.y;
+            const r = Math.sqrt(r2);
+            if (r < rs * 1.02) continue;
+            const invR3 = 1 / Math.max(1, r2 * r);
+            p.vx += -bhMu * p.x * invR3 * subDt;
+            p.vy += -bhMu * p.y * invR3 * subDt;
+            p.x += p.vx * subDt;
+            p.y += p.vy * subDt;
+            nextParticles.push(p);
+          }
+          ejectaParticlesRef.current = nextParticles;
+        }
 
         return updatedStars
           .map(obj => {
+            if (removedStarIds.has(obj.id)) {
+              return { ...obj, type: CelestialType.GAS_CLOUD, radius: 0, mass: 0 };
+            }
             if (
-              obj.type === CelestialType.STAR ||
+              isMassiveAttractorType(obj.type) ||
               obj.type === CelestialType.BLACK_HOLE ||
               obj.mass <= 0
             ) {
@@ -421,7 +993,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
             if (dist < rs) {
               return { ...obj, type: CelestialType.GAS_CLOUD, radius: 0, mass: 0 };
             }
-            for (const bh of bhsAfter) {
+            for (const bh of bhsFinal) {
               if (Math.hypot(obj.pos.x - bh.x, obj.pos.y - bh.y) < getSchwarzschildRadius(bh.mass)) {
                 return { ...obj, type: CelestialType.GAS_CLOUD, radius: 0, mass: 0 };
               }
@@ -456,8 +1028,11 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
       if (pendingCentralMergers.length > 0 && onBlackHoleMerger) {
         pendingCentralMergers.forEach(m => onBlackHoleMerger(m.addedMass, m.name));
       }
+      if (pendingStellarEvents.length > 0 && onStellarCollision) {
+        pendingStellarEvents.forEach(ev => onStellarCollision(ev));
+      }
     },
-    [onBlackHoleMerger]
+    [onBlackHoleMerger, onStellarCollision]
   );
 
   const renderFrame = useCallback(
@@ -495,6 +1070,9 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
       if (!cfg.isPaused) {
         galaxyRotationAccumulator.current += frameDt * cfg.galaxyRotationSpeed * 0.2;
         diskAngleRef.current += frameDt * cfg.timeScale * 0.85;
+        if (cfg.activeGalaxyId === 'milky_way') {
+          milkyWayTimeRef.current += frameDt * cfg.timeScale;
+        }
       }
 
       const cos = Math.cos(vp.rotation);
@@ -603,7 +1181,8 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           }
         };
 
-        const renderSecondaryStars = cfg.showLensing && quality !== 'performance';
+        const useLensing = cfg.showLensing && cfg.activeGalaxyId === null;
+        const renderSecondaryStars = useLensing && quality !== 'performance';
         for (let i = 0; i < catalog.stars.length; i++) {
           const star = catalog.stars[i];
           // Fast world-bounds reject before expensive lensing square roots
@@ -613,13 +1192,58 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           ) {
             continue;
           }
-          const lensing = calculateLensing(star.pos, cfg.blackHoleMass, cfg.showLensing);
+          const lensing = calculateLensing(star.pos, cfg.blackHoleMass, useLensing);
           drawSpectralStar(lensing.pos, lensing.mag, star);
           if (renderSecondaryStars && lensing.pos2 && lensing.mag2 > 0.1) {
             drawSpectralStar(lensing.pos2, lensing.mag2, star);
           }
         }
         ctx.globalAlpha = 1.0;
+
+        // Scientific Galaxy Observatory Mode (Milky Way OR Extragalactic Cataloged Galaxies)
+        if (cfg.activeGalaxyId !== null) {
+          if (cfg.activeGalaxyId === 'milky_way') {
+            renderMilkyWayLayer(
+              ctx,
+              w,
+              h,
+              vp.zoom,
+              milkyWayTimeRef.current,
+              cfg.showMilkyWayOverlays,
+              cfg.showLabels,
+              selectedMwSystemRef.current,
+              selectedMwPlanetRef.current,
+              selectedNebulaRef.current,
+              nebulaSpectralRef.current,
+              toScreen
+            );
+          } else {
+            renderExtragalacticLayer(
+              ctx,
+              SCIENTIFIC_GALAXIES[cfg.activeGalaxyId],
+              w,
+              h,
+              vp.zoom,
+              nowSec,
+              cfg.showMilkyWayOverlays,
+              cfg.showLabels,
+              selectedLandmarkRef.current,
+              nebulaSpectralRef.current,
+              toScreen
+            );
+          }
+          ctx.restore();
+          fpsFrameCount.current += 1;
+          const nowMsMw = performance.now();
+          if (nowMsMw - fpsLastReport.current >= 500) {
+            onFpsUpdate?.(
+              Math.round((fpsFrameCount.current * 1000) / (nowMsMw - fpsLastReport.current))
+            );
+            fpsFrameCount.current = 0;
+            fpsLastReport.current = nowMsMw;
+          }
+          return;
+        }
 
         // 1b. Photorealistic Hubble-Classified Galaxies + Deep-Zoom Individual Star Resolution
         const renderGalaxyContinuum = (
@@ -1020,9 +1644,257 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           return;
         }
 
+        // Exotic Cosmic Phenomena Renderer (Quasars, Pulsars/Magnetars, White Dwarfs, HH Protostellar Jets)
+        if (
+          obj.type === CelestialType.QUASAR ||
+          obj.type === CelestialType.PULSAR ||
+          obj.type === CelestialType.WHITE_DWARF ||
+          obj.type === CelestialType.PROTOSTAR_JET
+        ) {
+          const exR = getDisplayRadius(obj, vp.zoom, cfg.scaleMode);
+          const preset =
+            obj.presetKey && obj.presetKey in COSMIC_PHENOMENA_PRESETS
+              ? COSMIC_PHENOMENA_PRESETS[obj.presetKey as CosmicPhenomenonKey]
+              : null;
+          const accent = preset?.accentColor || '#e0f2fe';
+          const spinRate = preset?.spinVisualRadPerSec ?? 3.5;
+
+          ctx.save();
+          if (obj.type === CelestialType.QUASAR) {
+            // 1. Twin collimated relativistic synchrotron jets + moving plasma knots
+            const jetLen = Math.max(70, exR * 9.5);
+            const jetAngle = -0.58 + vp.rotation;
+            ctx.save();
+            ctx.translate(sp.x, sp.y);
+            ctx.rotate(jetAngle);
+            ctx.globalCompositeOperation = 'screen';
+
+            for (const dir of [-1, 1]) {
+              const jGrad = ctx.createLinearGradient(0, 0, 0, dir * jetLen);
+              jGrad.addColorStop(0, '#ffffff');
+              jGrad.addColorStop(0.18, `${obj.color}dd`);
+              jGrad.addColorStop(0.65, `${obj.color}44`);
+              jGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+              ctx.fillStyle = jGrad;
+              ctx.beginPath();
+              ctx.moveTo(-exR * 0.2, 0);
+              ctx.lineTo(-exR * 0.65, dir * jetLen);
+              ctx.lineTo(exR * 0.65, dir * jetLen);
+              ctx.lineTo(exR * 0.2, 0);
+              ctx.closePath();
+              ctx.fill();
+
+              // Moving relativistic synchrotron knots along the jet axis
+              for (let k = 0; k < 4; k++) {
+                const kt = (nowSec * 0.9 + k * 0.25) % 1;
+                const ky = dir * (exR * 1.1 + kt * (jetLen - exR * 1.1));
+                const kr = Math.max(1.5, exR * (0.28 - kt * 0.16));
+                ctx.fillStyle = `rgba(255, 255, 255, ${(1 - kt) * 0.85})`;
+                ctx.beginPath();
+                ctx.arc(0, ky, kr, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+
+            // Blazing Eddington accretion disk
+            ctx.scale(1, 0.34);
+            const qDisk = ctx.createRadialGradient(0, 0, exR * 0.6, 0, 0, exR * 3.8);
+            qDisk.addColorStop(0, '#ffffff');
+            qDisk.addColorStop(0.28, accent);
+            qDisk.addColorStop(0.6, `${obj.color}88`);
+            qDisk.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = qDisk;
+            ctx.beginPath();
+            ctx.arc(0, 0, exR * 3.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // Central SMBH shadow + blinding photon ring
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, exR * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          } else if (obj.type === CelestialType.PULSAR) {
+            // 2. Pulsar / Magnetar: dipole magnetic field loops + sweeping twin lighthouse beams
+            const beamAngle = nowSec * spinRate + vp.rotation;
+            const beamLen = Math.max(55, exR * 8.5);
+            const flareBoost =
+              preset?.hasMagnetarFlares && Math.sin(nowSec * 1.7) > 0.92 ? 1.85 : 1.0;
+
+            ctx.save();
+            ctx.translate(sp.x, sp.y);
+            ctx.rotate(beamAngle);
+            ctx.globalCompositeOperation = 'screen';
+
+            // Dipole magnetic field loops
+            ctx.strokeStyle = `${obj.color}66`;
+            ctx.lineWidth = 1.1;
+            for (const side of [-1, 1]) {
+              ctx.beginPath();
+              ctx.ellipse(side * exR * 1.55, 0, exR * 1.55, exR * 2.1, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // Sweeping twin relativistic radio/gamma lighthouse cones
+            for (const dir of [-1, 1]) {
+              const bGrad = ctx.createLinearGradient(0, 0, 0, dir * beamLen * flareBoost);
+              bGrad.addColorStop(0, '#ffffff');
+              bGrad.addColorStop(0.25, `${obj.color}cc`);
+              bGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+              ctx.fillStyle = bGrad;
+              ctx.beginPath();
+              ctx.moveTo(-exR * 0.16, 0);
+              ctx.lineTo(-exR * 1.25, dir * beamLen * flareBoost);
+              ctx.lineTo(exR * 1.25, dir * beamLen * flareBoost);
+              ctx.lineTo(exR * 0.16, 0);
+              ctx.closePath();
+              ctx.fill();
+            }
+
+            // Magnetar periodic gamma-ray hyperflare ring
+            if (flareBoost > 1.2) {
+              const fGrad = ctx.createRadialGradient(0, 0, exR * 0.5, 0, 0, exR * 5.2);
+              fGrad.addColorStop(0, 'rgba(255, 255, 255, 0.9)');
+              fGrad.addColorStop(0.4, `${obj.color}99`);
+              fGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+              ctx.fillStyle = fGrad;
+              ctx.beginPath();
+              ctx.arc(0, 0, exR * 5.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+
+            // Compact incandescent neutron-star core
+            const nGrad = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, exR * 1.4);
+            nGrad.addColorStop(0, '#ffffff');
+            nGrad.addColorStop(0.45, accent);
+            nGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = nGrad;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, exR * 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (obj.type === CelestialType.WHITE_DWARF) {
+            // 3. Electron-degenerate White Dwarf with crisp 4-point diffraction spikes
+            ctx.save();
+            ctx.globalCompositeOperation = 'screen';
+            const wdHalo = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, exR * 3.4);
+            wdHalo.addColorStop(0, '#ffffff');
+            wdHalo.addColorStop(0.3, '#bae6fd');
+            wdHalo.addColorStop(0.65, 'rgba(56, 189, 248, 0.22)');
+            wdHalo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = wdHalo;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, exR * 3.4, 0, Math.PI * 2);
+            ctx.fill();
+
+            const spLen = exR * 3.8;
+            ctx.strokeStyle = 'rgba(224, 242, 254, 0.78)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(sp.x - spLen, sp.y);
+            ctx.lineTo(sp.x + spLen, sp.y);
+            ctx.moveTo(sp.x, sp.y - spLen);
+            ctx.lineTo(sp.x, sp.y + spLen);
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, exR * 0.75, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // 4. Herbig-Haro Protostellar Bipolar Bow-Shock Outflow (HH 211)
+            const hhLen = Math.max(60, exR * 7.2);
+            ctx.save();
+            ctx.translate(sp.x, sp.y);
+            ctx.rotate(0.42 + vp.rotation);
+            ctx.globalCompositeOperation = 'screen';
+            for (const dir of [-1, 1]) {
+              const outGrad = ctx.createLinearGradient(0, 0, dir * hhLen, 0);
+              outGrad.addColorStop(0, '#fef08a');
+              outGrad.addColorStop(0.35, '#fb7185');
+              outGrad.addColorStop(0.78, '#38bdf8');
+              outGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+              ctx.strokeStyle = outGrad;
+              ctx.lineWidth = Math.max(2, exR * 0.28);
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(dir * hhLen, 0);
+              ctx.stroke();
+
+              // Symmetric molecular bow-shock arcs at the jet tips
+              ctx.strokeStyle = 'rgba(251, 113, 133, 0.75)';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.arc(dir * hhLen * 0.85, 0, exR * 1.15, dir > 0 ? -1.1 : Math.PI - 1.1, dir > 0 ? 1.1 : Math.PI + 1.1);
+              ctx.stroke();
+            }
+            // Dusty circumstellar proto-disk perpendicular to jets
+            ctx.fillStyle = '#9a3412';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, exR * 0.42, exR * 1.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(0, 0, exR * 0.48, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          ctx.restore();
+
+          if (cfg.showLabels) {
+            const label = obj.name || obj.type;
+            const catTag = preset?.category || obj.type;
+            ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+            const lx = sp.x + exR + 10;
+            const ly = sp.y - 2;
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillText(label, lx, ly);
+            ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillStyle = obj.color;
+            ctx.fillText(`${distRs.toFixed(1)} Rs · ${catTag}`, lx, ly + 12);
+          }
+
+          if (obj.id === selId) {
+            const reticleR = exR + 10 + Math.sin(nowSec * 4) * 1.5;
+            ctx.save();
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, reticleR, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+          return;
+        }
+
         const displayR = getDisplayRadius(obj, vp.zoom, cfg.scaleMode);
-        const stretch = getTidalStretch(dist, rs, obj.radius);
-        const radialAngle = Math.atan2(screenCenter.y - sp.y, screenCenter.x - sp.x);
+        let stretch = getTidalStretch(dist, rs, obj.radius);
+        let radialAngle = Math.atan2(screenCenter.y - sp.y, screenCenter.x - sp.x);
+        if (obj.type === CelestialType.STAR) {
+          for (let sIdx = 0; sIdx < simObjects.length; sIdx++) {
+            const other = simObjects[sIdx];
+            if (other.id === obj.id || other.type !== CelestialType.STAR) continue;
+            const dStar = Math.hypot(other.pos.x - obj.pos.x, other.pos.y - obj.pos.y);
+            const rocheLim = (obj.radius + other.radius) * 2.8;
+            if (dStar < rocheLim && dStar > 1) {
+              const tComp = Math.max(0, Math.min(1, (rocheLim - dStar) / rocheLim));
+              const compStretch = 1 + tComp * tComp * 0.72;
+              if (compStretch > stretch) {
+                stretch = compStretch;
+                const otherSp = toScreen(
+                  getLensedPosition(other.pos, cfg.blackHoleMass, cfg.showLensing)
+                );
+                radialAngle = Math.atan2(otherSp.y - sp.y, otherSp.x - sp.x);
+              }
+            }
+          }
+        }
         const texture = getCelestialTexture(obj.type, obj.presetKey);
         const planetMeta =
           obj.type === CelestialType.PLANET &&
@@ -1242,6 +2114,96 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
         }
       });
 
+      // 6a. Roche-Lobe Plasma Mass-Transfer Bridges between close binary stars
+      const activeStars = simObjects.filter(o => o.type === CelestialType.STAR && o.mass > 0);
+      if (activeStars.length >= 2) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (let i = 0; i < activeStars.length; i++) {
+          const a = activeStars[i];
+          for (let j = i + 1; j < activeStars.length; j++) {
+            const b = activeStars[j];
+            const dist = Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y);
+            const sumR = a.radius + b.radius;
+            const rocheDist = sumR * 2.55;
+            if (dist >= rocheDist || dist <= sumR * 0.5) continue;
+
+            const fillA = a.radius / Math.pow(Math.max(1, a.mass), 0.35);
+            const fillB = b.radius / Math.pow(Math.max(1, b.mass), 0.35);
+            const donor = fillA >= fillB ? a : b;
+            const accretor = fillA >= fillB ? b : a;
+
+            const dSp = toScreen(getLensedPosition(donor.pos, cfg.blackHoleMass, cfg.showLensing));
+            const aSp = toScreen(getLensedPosition(accretor.pos, cfg.blackHoleMass, cfg.showLensing));
+            const sdx = aSp.x - dSp.x;
+            const sdy = aSp.y - dSp.y;
+            const sDist = Math.hypot(sdx, sdy);
+            if (sDist < 6) continue;
+
+            const intensity = Math.max(0.15, Math.min(1, 1 - (dist - sumR * 0.9) / (rocheDist - sumR * 0.9)));
+            const midX = (dSp.x + aSp.x) * 0.5;
+            const midY = (dSp.y + aSp.y) * 0.5;
+            // Coriolis deflection bends the L1 mass-transfer stream subtly along orbital rotation
+            const perpX = -sdy / sDist;
+            const perpY = sdx / sDist;
+            const bend = sDist * 0.16;
+            const ctrlX = midX + perpX * bend;
+            const ctrlY = midY + perpY * bend;
+
+            const streamGrad = ctx.createLinearGradient(dSp.x, dSp.y, aSp.x, aSp.y);
+            streamGrad.addColorStop(0, donor.color);
+            streamGrad.addColorStop(0.55, '#fde68a');
+            streamGrad.addColorStop(1, '#ffffff');
+
+            ctx.strokeStyle = streamGrad;
+            ctx.globalAlpha = 0.28 + intensity * 0.35;
+            ctx.lineWidth = Math.max(2.5, (5 + intensity * 7) * Math.min(1.4, vp.zoom));
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(dSp.x, dSp.y);
+            ctx.quadraticCurveTo(ctrlX, ctrlY, aSp.x, aSp.y);
+            ctx.stroke();
+
+            ctx.globalAlpha = 0.55 + intensity * 0.4;
+            ctx.lineWidth = Math.max(1.2, (1.8 + intensity * 2.8) * Math.min(1.4, vp.zoom));
+            ctx.beginPath();
+            ctx.moveTo(dSp.x, dSp.y);
+            ctx.quadraticCurveTo(ctrlX, ctrlY, aSp.x, aSp.y);
+            ctx.stroke();
+
+            // Animated plasma knots flowing from donor -> accretor along L1 stream
+            for (let k = 0; k < 5; k++) {
+              const t = (nowSec * 1.45 + k * 0.2) % 1;
+              const inv = 1 - t;
+              const kx = inv * inv * dSp.x + 2 * inv * t * ctrlX + t * t * aSp.x;
+              const ky = inv * inv * dSp.y + 2 * inv * t * ctrlY + t * t * aSp.y;
+              const knotR = Math.max(1.5, (2.2 + intensity * 2.5) * Math.min(1.3, vp.zoom));
+              ctx.fillStyle = t > 0.65 ? '#ffffff' : '#fef08a';
+              ctx.globalAlpha = Math.sin(t * Math.PI) * (0.5 + intensity * 0.5);
+              ctx.beginPath();
+              ctx.arc(kx, ky, knotR, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            // Incandescent impact hot-spot on the accretor star
+            const accR = getDisplayRadius(accretor, vp.zoom, cfg.scaleMode);
+            const impactX = aSp.x - (sdx / sDist) * accR * 0.72;
+            const impactY = aSp.y - (sdy / sDist) * accR * 0.72;
+            const hotR = Math.max(4, accR * (0.45 + intensity * 0.35));
+            const hotGrad = ctx.createRadialGradient(impactX, impactY, 0, impactX, impactY, hotR);
+            hotGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+            hotGrad.addColorStop(0.4, 'rgba(186, 230, 253, 0.55)');
+            hotGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.globalAlpha = 0.65 + intensity * 0.35;
+            ctx.fillStyle = hotGrad;
+            ctx.beginPath();
+            ctx.arc(impactX, impactY, hotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
       // 6b. Expanding Gravitational-Wave Merger Ringdown Ripples
       if (gwRipplesRef.current.length > 0) {
         gwRipplesRef.current = gwRipplesRef.current.filter(ripple => {
@@ -1266,6 +2228,91 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
           ctx.restore();
           return true;
         });
+      }
+
+      // 6c. Stellar Collision Shockwaves, Luminous Red Novae & Supernova Remnant Nebulae
+      if (stellarEventsRef.current.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        stellarEventsRef.current = stellarEventsRef.current.filter(ev => {
+          const age = nowSec - ev.startTime;
+          if (age >= ev.duration) return false;
+          const p = age / ev.duration;
+          const easeOut = 1 - Math.pow(1 - p, 2.4);
+          // Drift smoothly with the binary's center-of-mass velocity
+          const worldX = ev.x + ev.vx * age * 0.45;
+          const worldY = ev.y + ev.vy * age * 0.45;
+          const eSp = toScreen({ x: worldX, y: worldY });
+          const curR = Math.max(8, easeOut * ev.maxRadius * vp.zoom);
+
+          // 1. Initial blinding core flash
+          if (p < 0.25) {
+            const flashAlpha = Math.pow(1 - p / 0.25, 1.6);
+            const flashR = Math.max(18, curR * 1.15);
+            const flashGrad = ctx.createRadialGradient(eSp.x, eSp.y, 0, eSp.x, eSp.y, flashR);
+            flashGrad.addColorStop(0, `rgba(255, 255, 255, ${flashAlpha})`);
+            flashGrad.addColorStop(0.35, ev.primaryColor);
+            flashGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.globalAlpha = flashAlpha;
+            ctx.fillStyle = flashGrad;
+            ctx.beginPath();
+            ctx.arc(eSp.x, eSp.y, flashR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // 2. Expanding ionized nebula / supernova remnant shell
+          const nebulaAlpha = (1 - p) * (1 - p) * (ev.outcome === 'SUPERNOVA_BH' ? 0.65 : 0.48);
+          const nebGrad = ctx.createRadialGradient(eSp.x, eSp.y, curR * 0.25, eSp.x, eSp.y, curR);
+          nebGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+          nebGrad.addColorStop(0.55, ev.secondaryColor);
+          nebGrad.addColorStop(0.82, ev.primaryColor);
+          nebGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.globalAlpha = nebulaAlpha;
+          ctx.fillStyle = nebGrad;
+          ctx.beginPath();
+          ctx.arc(eSp.x, eSp.y, curR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 3. Forward & reverse shockwave rings
+          const ringAlpha = (1 - p) * 0.85;
+          ctx.globalAlpha = ringAlpha;
+          ctx.strokeStyle = ev.primaryColor;
+          ctx.lineWidth = Math.max(1.2, (4.5 - p * 3.5) * Math.min(1.4, vp.zoom));
+          ctx.beginPath();
+          ctx.arc(eSp.x, eSp.y, curR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.globalAlpha = ringAlpha * 0.55;
+          ctx.strokeStyle = ev.secondaryColor;
+          ctx.lineWidth = Math.max(1, (2.6 - p * 1.8) * Math.min(1.4, vp.zoom));
+          ctx.beginPath();
+          ctx.arc(eSp.x, eSp.y, curR * 0.74, 0, Math.PI * 2);
+          ctx.stroke();
+
+          return true;
+        });
+        ctx.restore();
+      }
+
+      // 6d. Gravity-Advected Supernova & Nova Ejecta Plasma Particles
+      if (ejectaParticlesRef.current.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (let k = 0; k < ejectaParticlesRef.current.length; k++) {
+          const pt = ejectaParticlesRef.current[k];
+          const age = nowSec - pt.birthTime;
+          if (age >= pt.life) continue;
+          const alpha = Math.pow(1 - age / pt.life, 1.4);
+          const pSp = toScreen({ x: pt.x, y: pt.y });
+          if (pSp.x < -12 || pSp.x > w + 12 || pSp.y < -12 || pSp.y > h + 12) continue;
+          const pr = Math.max(1.0, pt.size * Math.min(1.6, Math.max(0.45, vp.zoom)));
+          ctx.globalAlpha = alpha * 0.9;
+          ctx.fillStyle = pt.color;
+          ctx.beginPath();
+          ctx.arc(pSp.x, pSp.y, pr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
       // 7. Off-Screen Directional Edge Indicators
@@ -1575,7 +2622,7 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     pointerDownPos.current = { x: mx, y: my };
     didDrag.current = false;
 
-    const shouldLaunch = config.interactionMode === 'launch' || e.shiftKey;
+    const shouldLaunch = config.activeGalaxyId === null && (config.interactionMode === 'launch' || e.shiftKey);
     if (shouldLaunch) {
       const startWorld = screenToWorld(mx, my);
       const vel = { x: 0, y: 0 };
@@ -1657,12 +2704,40 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
       return;
     }
 
-    if (isPanning.current && !didDrag.current && canvasRef.current) {
+    if (isPanning.current && !didDrag.current && canvasRef.current && containerRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      const clickedId = findBodyAtScreenPos(mx, my);
-      onSelectObject(clickedId);
+      if (config.activeGalaxyId !== null) {
+        const cw = containerRef.current.clientWidth;
+        const ch = containerRef.current.clientHeight;
+        const cos = Math.cos(viewport.rotation);
+        const sin = Math.sin(viewport.rotation);
+        const toScreenClick = (v: Vector2) => {
+          const rx = v.x + viewport.offset.x;
+          const ry = v.y + viewport.offset.y;
+          return {
+            x: cw / 2 + (rx * cos - ry * sin) * viewport.zoom,
+            y: ch / 2 + (rx * sin + ry * cos) * viewport.zoom,
+          };
+        };
+        if (config.activeGalaxyId === 'milky_way') {
+          const hit = hitTestMilkyWay(mx, my, viewport.zoom, milkyWayTimeRef.current, toScreenClick);
+          onSelectMilkyWayTarget?.(hit);
+        } else {
+          const lm = hitTestExtragalacticGalaxy(
+            config.activeGalaxyId,
+            mx,
+            my,
+            viewport.zoom,
+            toScreenClick
+          );
+          onSelectExtragalacticLandmark?.(lm);
+        }
+      } else {
+        const clickedId = findBodyAtScreenPos(mx, my);
+        onSelectObject(clickedId);
+      }
     }
     isPanning.current = false;
   };
@@ -1681,9 +2756,109 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     const my = e.clientY - rect.top;
     const worldBefore = screenToWorld(mx, my);
 
-    // Smooth logarithmic zoom-to-cursor up to 32x so users can fly straight into a galaxy
+    // Smooth logarithmic zoom-to-cursor
     const zoomFactor = Math.exp(-e.deltaY * 0.0014);
-    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewport.zoom * zoomFactor));
+    let nextZoom: number;
+
+    if (config.activeGalaxyId !== null) {
+      const requestedZoom = viewport.zoom * zoomFactor;
+      const MIN_GALAXY_ZOOM = 0.145;
+
+      // Seamless zoom-out transition: zooming past full galaxy overview returns to deep-sky view framed on this galaxy
+      if (e.deltaY > 0 && requestedZoom < MIN_GALAXY_ZOOM) {
+        onExitGalaxyToBackground?.(config.activeGalaxyId);
+        return;
+      }
+
+      if (config.activeGalaxyId === 'milky_way') {
+        const UNMAPPED_ZOOM_CEILING = 85;
+        const MAPPED_NEBULA_MAX_ZOOM = 420;
+        const MAPPED_PLANETARY_MAX_ZOOM = 1600;
+
+        if (requestedZoom > UNMAPPED_ZOOM_CEILING) {
+          const nearestCursor = findNearestMappedSystem(worldBefore);
+          const camCenter = { x: -viewport.offset.x, y: -viewport.offset.y };
+          const nearestCenter = findNearestMappedSystem(camCenter);
+          const activeNearest =
+            nearestCursor.dist <= nearestCenter.dist ? nearestCursor : nearestCenter;
+
+          const nearestNebCursor = findNearestMappedNebula(worldBefore);
+          const nearestNebCenter = findNearestMappedNebula(camCenter);
+          const activeNeb =
+            nearestNebCursor.dist <= nearestNebCenter.dist ? nearestNebCursor : nearestNebCenter;
+
+          if (activeNearest.dist <= 9.5 && activeNearest.system.hasConfirmedPlanets) {
+            nextZoom = Math.min(MAPPED_PLANETARY_MAX_ZOOM, requestedZoom);
+          } else if (activeNeb.dist <= 11.5) {
+            if (requestedZoom > MAPPED_NEBULA_MAX_ZOOM) {
+              nextZoom = MAPPED_NEBULA_MAX_ZOOM;
+              const nowMs = performance.now();
+              if (e.deltaY < 0 && nowMs - lastBoundaryToastRef.current > 2400) {
+                lastBoundaryToastRef.current = nowMs;
+                onMilkyWayZoomBoundary?.(
+                  `${activeNeb.nebula.name} — Mapped molecular cloud structure limit reached (switch to JWST Infrared to reveal embedded protostars).`
+                );
+              }
+            } else {
+              nextZoom = requestedZoom;
+            }
+          } else {
+            nextZoom = UNMAPPED_ZOOM_CEILING;
+            const nowMs = performance.now();
+            if (e.deltaY < 0 && nowMs - lastBoundaryToastRef.current > 2400) {
+              lastBoundaryToastRef.current = nowMs;
+              if (isInZoneOfAvoidance(worldBefore.x, worldBefore.y)) {
+                onMilkyWayZoomBoundary?.(
+                  'Zone of Avoidance — Dust-obscured far side behind Galactic Bulge (no planetary survey data).'
+                );
+              } else if (activeNearest.dist <= 12 && !activeNearest.system.hasConfirmedPlanets) {
+                onMilkyWayZoomBoundary?.(
+                  `${activeNearest.system.name} — Mapped star with no confirmed orbiting planets in current survey catalogs.`
+                );
+              } else {
+                onMilkyWayZoomBoundary?.(
+                  'Unmapped Galactic Sector — Planetary zoom is restricted to mapped systems with confirmed survey data.'
+                );
+              }
+            }
+          }
+        } else {
+          nextZoom = Math.max(MIN_GALAXY_ZOOM, requestedZoom);
+        }
+      } else {
+        // Extragalactic telescope observational resolution limit
+        const meta = SCIENTIFIC_GALAXIES[config.activeGalaxyId];
+        if (requestedZoom > meta.maxObservationalZoom) {
+          nextZoom = meta.maxObservationalZoom;
+          const nowMs = performance.now();
+          if (e.deltaY < 0 && nowMs - lastBoundaryToastRef.current > 2600) {
+            lastBoundaryToastRef.current = nowMs;
+            onMilkyWayZoomBoundary?.(meta.resolutionLimitNotice);
+          }
+        } else {
+          nextZoom = Math.max(MIN_GALAXY_ZOOM, requestedZoom);
+        }
+      }
+    } else {
+      nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewport.zoom * zoomFactor));
+
+      // Seamless zoom-in transition: scrolling deeply into any interactive cataloged background galaxy enters its Observatory view
+      if (e.deltaY < 0 && nextZoom >= 4.2 && deepSkyRef.current) {
+        for (const bgGal of deepSkyRef.current.galaxies) {
+          const sciGal = getScientificGalaxyByDeepSkyId(bgGal.id);
+          if (!sciGal) continue;
+          const lensedGal = getLensedPosition(
+            bgGal.center,
+            config.blackHoleMass,
+            config.showLensing
+          );
+          if (Math.hypot(worldBefore.x - lensedGal.x, worldBefore.y - lensedGal.y) <= bgGal.radius * 0.92) {
+            onEnterGalaxy?.(sciGal.id);
+            return;
+          }
+        }
+      }
+    }
 
     const cx = containerRef.current.clientWidth / 2;
     const cy = containerRef.current.clientHeight / 2;
@@ -1704,12 +2879,66 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     }));
   };
 
-  // Double-click any deep-sky galaxy to zoom right into it and resolve its individual stars
+  // Double-click any deep-sky galaxy (or mapped Milky Way star system) to zoom right into it
   const handleDoubleClick = (e: React.MouseEvent) => {
-    if (!canvasRef.current || !deepSkyRef.current) return;
+    if (!canvasRef.current || !containerRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
+
+    if (config.activeGalaxyId !== null) {
+      const cw = containerRef.current.clientWidth;
+      const ch = containerRef.current.clientHeight;
+      const cos = Math.cos(viewport.rotation);
+      const sin = Math.sin(viewport.rotation);
+      const toScreenDbl = (v: Vector2) => {
+        const rx = v.x + viewport.offset.x;
+        const ry = v.y + viewport.offset.y;
+        return {
+          x: cw / 2 + (rx * cos - ry * sin) * viewport.zoom,
+          y: ch / 2 + (rx * sin + ry * cos) * viewport.zoom,
+        };
+      };
+      if (config.activeGalaxyId === 'milky_way') {
+        const hit = hitTestMilkyWay(mx, my, viewport.zoom, milkyWayTimeRef.current, toScreenDbl);
+        if (hit) {
+          onSelectMilkyWayTarget?.(hit);
+          if (hit.kind === 'nebula') {
+            setViewport(prev => ({
+              ...prev,
+              offset: { x: -hit.nebula.pos.x, y: -hit.nebula.pos.y },
+              zoom: Math.max(prev.zoom, 175),
+            }));
+          } else {
+            const sys = hit.system;
+            setViewport(prev => ({
+              ...prev,
+              offset: { x: -sys.pos.x, y: -sys.pos.y },
+              zoom: sys.hasConfirmedPlanets ? Math.max(prev.zoom, 230) : Math.max(prev.zoom, 42),
+            }));
+          }
+        }
+      } else {
+        const lm = hitTestExtragalacticGalaxy(
+          config.activeGalaxyId,
+          mx,
+          my,
+          viewport.zoom,
+          toScreenDbl
+        );
+        if (lm) {
+          onSelectExtragalacticLandmark?.(lm);
+          setViewport(prev => ({
+            ...prev,
+            offset: { x: -lm.pos.x, y: -lm.pos.y },
+            zoom: Math.max(prev.zoom, 18),
+          }));
+        }
+      }
+      return;
+    }
+
+    if (!deepSkyRef.current) return;
     const clickWorld = screenToWorld(mx, my);
 
     for (const galaxy of deepSkyRef.current.galaxies) {
@@ -1719,6 +2948,11 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
         config.showLensing
       );
       if (Math.hypot(clickWorld.x - lensedCenter.x, clickWorld.y - lensedCenter.y) <= galaxy.radius) {
+        const sciGal = getScientificGalaxyByDeepSkyId(galaxy.id);
+        if (sciGal) {
+          onEnterGalaxy?.(sciGal.id);
+          return;
+        }
         onStopTracking();
         setViewport(prev => ({
           ...prev,

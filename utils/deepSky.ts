@@ -1,4 +1,7 @@
 import { Vector2 } from '../types';
+import { getMilkyWayAssets } from './milkyWayRenderer';
+
+export const MILKY_WAY_BACKGROUND_POS: Vector2 = { x: -820, y: 620 };
 
 export type SpectralClass = 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
 export type HubbleType = 'Sc' | 'SBb' | 'Sb' | 'E2';
@@ -495,17 +498,20 @@ export const generateDeepSkyCatalog = (): DeepSkyCatalog => {
   }> = [
     // Inner scenic field (visible at 1.0x default zoom, including one near the Einstein radius for lensing)
     { id: 'gal-lensed', name: 'Lensed Field · Sc', type: 'Sc', x: -155, y: -125, radius: 64, tilt: 0.35, incl: 0.72, arms: 2, twist: 2.9, dir: 1 },
-    { id: 'gal-m51', name: 'NGC 5194 · Sc', type: 'Sc', x: -460, y: -245, radius: 124, tilt: -0.42, incl: 0.78, arms: 2, twist: 3.1, dir: 1 },
+    { id: 'gal-m51', name: 'Whirlpool M51 · Sc (Interactive)', type: 'Sc', x: -460, y: -245, radius: 124, tilt: -0.42, incl: 0.78, arms: 2, twist: 3.1, dir: 1 },
     { id: 'gal-ngc1300', name: 'NGC 1300 · SBb', type: 'SBb', x: 510, y: 235, radius: 128, tilt: 0.52, incl: 0.66, arms: 2, twist: 2.8, dir: -1 },
-    { id: 'gal-m31', name: 'M31-class · Sb', type: 'Sb', x: 440, y: -290, radius: 146, tilt: -0.65, incl: 0.34, arms: 2, twist: 3.4, dir: 1 },
+    { id: 'gal-m31', name: 'Andromeda M31 · SA(s)b (Interactive)', type: 'Sb', x: 440, y: -290, radius: 162, tilt: -0.58, incl: 0.42, arms: 2, twist: 3.4, dir: 1 },
     { id: 'gal-m87', name: 'M87-class · E2', type: 'E2', x: -520, y: 285, radius: 102, tilt: 0.28, incl: 0.76, arms: 2, twist: 2.0, dir: 1 },
+    { id: 'gal-milky-way', name: 'Milky Way · SBbc (Interactive)', type: 'SBb', x: MILKY_WAY_BACKGROUND_POS.x, y: MILKY_WAY_BACKGROUND_POS.y, radius: 155, tilt: 0.0, incl: 0.96, arms: 2, twist: 2.8, dir: 1 },
+    { id: 'gal-lmc', name: 'Large Magellanic Cloud · SB(s)m (Interactive)', type: 'SBb', x: -1350, y: 120, radius: 118, tilt: 0.25, incl: 0.84, arms: 1, twist: 2.2, dir: 1 },
+    { id: 'gal-m33', name: 'Triangulum M33 · SA(s)cd (Interactive)', type: 'Sc', x: 1180, y: -640, radius: 132, tilt: 0.42, incl: 0.82, arms: 3, twist: 2.9, dir: 1 },
 
     // Mid-field ring (~1,400–3,200 units)
     { id: 'gal-ngc628', name: 'NGC 628 · Sc', type: 'Sc', x: -1850, y: -1150, radius: 185, tilt: 0.85, incl: 0.86, arms: 3, twist: 3.2, dir: 1 },
     { id: 'gal-ngc4565', name: 'NGC 4565 · Sb', type: 'Sb', x: 1950, y: -1200, radius: 210, tilt: -0.32, incl: 0.26, arms: 2, twist: 3.5, dir: -1 },
     { id: 'gal-m83', name: 'M83 · SBb', type: 'SBb', x: -2100, y: 1250, radius: 195, tilt: 1.15, incl: 0.74, arms: 2, twist: 2.8, dir: 1 },
     { id: 'gal-m49', name: 'M49 · E2', type: 'E2', x: 2150, y: 1350, radius: 165, tilt: -0.48, incl: 0.78, arms: 2, twist: 2.0, dir: 1 },
-    { id: 'gal-m104', name: 'M104 Sombrero · Sb', type: 'Sb', x: 150, y: -2250, radius: 205, tilt: 0.14, incl: 0.28, arms: 2, twist: 3.4, dir: -1 },
+    { id: 'gal-m104', name: 'Sombrero M104 · SA(s)a (Interactive)', type: 'Sb', x: 150, y: -2250, radius: 205, tilt: 0.14, incl: 0.28, arms: 2, twist: 3.4, dir: -1 },
     { id: 'gal-m101', name: 'M101 Pinwheel · Sc', type: 'Sc', x: -240, y: 2350, radius: 215, tilt: -0.95, incl: 0.88, arms: 3, twist: 3.1, dir: 1 },
 
     // Wide-field outer expanse (~3,800–7,800 units, fills the 0.12x zoom canvas evenly!)
@@ -535,7 +541,7 @@ export const generateDeepSkyCatalog = (): DeepSkyCatalog => {
       spec.arms,
       spec.twist,
       spec.dir,
-      sharedTextures[spec.type],
+      spec.id === 'gal-milky-way' ? getMilkyWayAssets().texture : sharedTextures[spec.type],
       rng
     )
   );
