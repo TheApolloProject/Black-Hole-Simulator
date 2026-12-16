@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import BlackHoleCanvas from './components/BlackHoleCanvas';
+const BlackHoleCanvas3D = lazy(() => import('./components/BlackHoleCanvas3D'));
 import ControlPanel from './components/ControlPanel';
 import TopTelemetryBar from './components/TopTelemetryBar';
 import BodyInspector from './components/BodyInspector';
@@ -17,14 +18,16 @@ import {
 import { MappedNebula, NebulaSpectralMode } from './utils/nebulaCatalog';
 import {
   BlackHolePresetKey,
+  Camera3DPreset,
   CosmicPhenomenonKey,
+  PlanetarySystemKey,
   SimulationConfig,
   CelestialObject,
   ViewportState,
+  ViewDimension,
   CelestialType,
   ScenarioId,
   StellarCollisionEventInfo,
-  PlanetarySystemKey,
   Vector2,
 } from './types';
 import { COSMIC_PHENOMENA_PRESETS } from './utils/cosmicPhenomenaCatalog';
@@ -185,6 +188,17 @@ const App: React.FC = () => {
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
+  const [viewDimension, setViewDimension] = useState<ViewDimension>('2d');
+  const [camera3DPreset, setCamera3DPreset] = useState<Camera3DPreset>('inclined');
+  const [camera3DResetSignal, setCamera3DResetSignal] = useState(0);
+
+  const handleChangeViewDimension = useCallback((dim: ViewDimension) => {
+    setViewDimension(dim);
+    if (dim === '3d') {
+      setConfig(prev => (prev.activeGalaxyId !== null ? { ...prev, activeGalaxyId: null } : prev));
+    }
+    setObjectsVersion(v => v + 1);
+  }, []);
 
   // Load persisted custom scenarios from IndexedDB on startup
   useEffect(() => {
@@ -244,6 +258,7 @@ const App: React.FC = () => {
 
   const handleResetCamera = useCallback(() => {
     setIsTrackingSelected(false);
+    setCamera3DResetSignal(s => s + 1);
     setViewport({
       offset: { x: 0, y: 0 },
       zoom: config.activeGalaxyId !== null ? 0.23 : SCENARIOS[activeScenario].zoom,
@@ -761,35 +776,66 @@ const App: React.FC = () => {
 
   return (
     <div className="w-screen h-screen bg-[#03050a] overflow-hidden flex relative">
-      {/* Main Simulation Canvas */}
+      {/* Main Simulation Canvas (2D Canvas or Lazy-Loaded 3D WebGL2 Observatory) */}
       <div className="flex-1 h-full relative">
-        <BlackHoleCanvas
-          config={config}
-          objects={objects}
-          objectsVersion={objectsVersion}
-          setObjects={setObjects}
-          viewport={viewport}
-          setViewport={setViewport}
-          onLaunchBody={handleLaunchBody}
-          selectedObjectId={selectedObjectId}
-          onSelectObject={handleSelectObject}
-          isTrackingSelected={isTrackingSelected}
-          onStopTracking={() => setIsTrackingSelected(false)}
-          onFpsUpdate={setFps}
-          onQualityUpdate={setResolvedQuality}
-          onBlackHoleMerger={handleBlackHoleMerger}
-          onStellarCollision={handleStellarCollision}
-          selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
-          selectedMilkyWayPlanetId={selectedMwPlanet?.id ?? null}
-          selectedNebulaId={selectedNebula?.id ?? null}
-          nebulaSpectralMode={nebulaSpectralMode}
-          selectedLandmarkId={selectedLandmark?.id ?? null}
-          onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
-          onSelectExtragalacticLandmark={setSelectedLandmark}
-          onMilkyWayZoomBoundary={handleMilkyWayZoomBoundary}
-          onEnterGalaxy={handleEnterGalaxy}
-          onExitGalaxyToBackground={handleExitGalaxyToBackground}
-        />
+        {viewDimension === '3d' && config.activeGalaxyId === null ? (
+          <Suspense
+            fallback={
+              <div className="w-full h-full flex items-center justify-center bg-[#03050a] text-cyan-300 font-mono text-xs tracking-wider">
+                INITIALIZING 3D WEBGL2 OBSERVATORY...
+              </div>
+            }
+          >
+            <BlackHoleCanvas3D
+              config={config}
+              objects={objects}
+              objectsVersion={objectsVersion}
+              setObjects={setObjects}
+              viewport={viewport}
+              setViewport={setViewport}
+              selectedObjectId={selectedObjectId}
+              onSelectObject={handleSelectObject}
+              isTrackingSelected={isTrackingSelected}
+              onStopTracking={() => setIsTrackingSelected(false)}
+              cameraPreset={camera3DPreset}
+              cameraResetSignal={camera3DResetSignal}
+              onChangeCameraPreset={setCamera3DPreset}
+              onFallbackTo2D={() => handleChangeViewDimension('2d')}
+              onFpsUpdate={setFps}
+              onQualityUpdate={setResolvedQuality}
+              onBlackHoleMerger={handleBlackHoleMerger}
+              onStellarCollision={handleStellarCollision}
+            />
+          </Suspense>
+        ) : (
+          <BlackHoleCanvas
+            config={config}
+            objects={objects}
+            objectsVersion={objectsVersion}
+            setObjects={setObjects}
+            viewport={viewport}
+            setViewport={setViewport}
+            onLaunchBody={handleLaunchBody}
+            selectedObjectId={selectedObjectId}
+            onSelectObject={handleSelectObject}
+            isTrackingSelected={isTrackingSelected}
+            onStopTracking={() => setIsTrackingSelected(false)}
+            onFpsUpdate={setFps}
+            onQualityUpdate={setResolvedQuality}
+            onBlackHoleMerger={handleBlackHoleMerger}
+            onStellarCollision={handleStellarCollision}
+            selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
+            selectedMilkyWayPlanetId={selectedMwPlanet?.id ?? null}
+            selectedNebulaId={selectedNebula?.id ?? null}
+            nebulaSpectralMode={nebulaSpectralMode}
+            selectedLandmarkId={selectedLandmark?.id ?? null}
+            onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
+            onSelectExtragalacticLandmark={setSelectedLandmark}
+            onMilkyWayZoomBoundary={handleMilkyWayZoomBoundary}
+            onEnterGalaxy={handleEnterGalaxy}
+            onExitGalaxyToBackground={handleExitGalaxyToBackground}
+          />
+        )}
 
         {/* Mapped-Only Zoom Boundary Scientific Notice */}
         {mwBoundaryNotice && config.activeGalaxyId !== null && (
@@ -834,6 +880,8 @@ const App: React.FC = () => {
           fps={fps}
           resolvedQuality={resolvedQuality}
           centralBlackHoleName={centralBlackHoleName}
+          viewDimension={viewDimension}
+          onChangeViewDimension={handleChangeViewDimension}
           isSidebarExpanded={isSidebarExpanded}
           toggleSidebar={() => setIsSidebarExpanded(prev => !prev)}
         />

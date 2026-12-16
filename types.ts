@@ -1,7 +1,11 @@
 export interface Vector2 {
   x: number;
   y: number;
+  z?: number;
 }
+
+export type ViewDimension = '2d' | '3d';
+export type Camera3DPreset = 'equatorial' | 'inclined' | 'polar' | 'grazing';
 
 export enum CelestialType {
   STAR = 'STAR',
