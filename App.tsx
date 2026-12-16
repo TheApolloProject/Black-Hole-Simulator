@@ -5,6 +5,8 @@ import TopTelemetryBar from './components/TopTelemetryBar';
 import BodyInspector from './components/BodyInspector';
 import PlaybackDock from './components/PlaybackDock';
 import MilkyWayInspector from './components/MilkyWayInspector';
+import PlanetarySkyView from './components/PlanetarySkyView';
+import SandboxPlanetSkyView from './components/SandboxPlanetSkyView';
 import { MappedExoplanet, MappedStarSystem } from './utils/milkyWayCatalog';
 import { MilkyWayHitResult } from './utils/milkyWayRenderer';
 import {
@@ -12,8 +14,10 @@ import {
   SCIENTIFIC_GALAXIES,
   ScientificGalaxyId,
 } from './utils/scientificGalaxiesCatalog';
+import { MappedNebula, NebulaSpectralMode } from './utils/nebulaCatalog';
 import {
   BlackHolePresetKey,
+  CosmicPhenomenonKey,
   SimulationConfig,
   CelestialObject,
   ViewportState,
@@ -23,6 +27,7 @@ import {
   PlanetarySystemKey,
   Vector2,
 } from './types';
+import { COSMIC_PHENOMENA_PRESETS } from './utils/cosmicPhenomenaCatalog';
 import {
   SCENARIOS,
   INITIAL_SCENARIO_ID,
@@ -125,6 +130,7 @@ const App: React.FC = () => {
     interactionMode: 'pan',
     launchBodyType: 'PLANET',
     launchBlackHoleKey: 'GW150914',
+    launchPhenomenonKey: 'QUASAR_3C273',
     qualityTier: 'auto',
     galaxyRotationSpeed: 0.2,
     renderMode: 'full',
@@ -168,7 +174,14 @@ const App: React.FC = () => {
   const [stellarBanner, setStellarBanner] = useState<StellarCollisionEventInfo | null>(null);
   const [selectedMwSystem, setSelectedMwSystem] = useState<MappedStarSystem | null>(null);
   const [selectedMwPlanet, setSelectedMwPlanet] = useState<MappedExoplanet | null>(null);
+  const [selectedNebula, setSelectedNebula] = useState<MappedNebula | null>(null);
+  const [nebulaSpectralMode, setNebulaSpectralMode] = useState<NebulaSpectralMode>('optical');
   const [selectedLandmark, setSelectedLandmark] = useState<ExtragalacticLandmark | null>(null);
+  const [visitedPlanetSky, setVisitedPlanetSky] = useState<{
+    system: MappedStarSystem;
+    planet: MappedExoplanet;
+  } | null>(null);
+  const [sandboxSkyPlanetId, setSandboxSkyPlanetId] = useState<string | null>(null);
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
@@ -212,6 +225,7 @@ const App: React.FC = () => {
     setSelectedObjectId(null);
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedNebula(null);
     setSelectedLandmark(null);
     setIsTrackingSelected(false);
     setViewport({ offset: { x: 0, y: 0 }, zoom: scenario.zoom, rotation: 0 });
@@ -327,6 +341,26 @@ const App: React.FC = () => {
       };
       mutateObjects(prev => [...prev, newBh]);
       setSelectedObjectId(newBh.id);
+      return;
+    }
+
+    // Launch an exotic cosmic phenomenon (Quasar, Pulsar, Magnetar, White Dwarf, HH Jet)
+    if (type === 'PHENOMENON') {
+      const preset = COSMIC_PHENOMENA_PRESETS[config.launchPhenomenonKey];
+      const newExotic: CelestialObject = {
+        id: `exotic-${preset.key.toLowerCase()}-${Date.now()}`,
+        name: preset.label,
+        presetKey: preset.key,
+        type: preset.celestialType,
+        pos,
+        vel,
+        mass: preset.simMass,
+        radius: preset.simRadius,
+        color: preset.color,
+        trail: [],
+      };
+      mutateObjects(prev => [...prev, newExotic]);
+      setSelectedObjectId(newExotic.id);
       return;
     }
 
@@ -503,6 +537,7 @@ const App: React.FC = () => {
     setIsTrackingSelected(false);
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedNebula(null);
     setSelectedLandmark(null);
     setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
     setConfig(prev => ({ ...prev, activeGalaxyId: galaxyId, isPaused: false }));
@@ -512,6 +547,7 @@ const App: React.FC = () => {
     const meta = SCIENTIFIC_GALAXIES[galaxyId];
     setSelectedMwSystem(null);
     setSelectedMwPlanet(null);
+    setSelectedNebula(null);
     setSelectedLandmark(null);
     setViewport({
       offset: { x: -meta.deepSkyPos.x, y: -meta.deepSkyPos.y },
@@ -534,6 +570,7 @@ const App: React.FC = () => {
     (system: MappedStarSystem, planetaryScale: boolean) => {
       setSelectedMwSystem(system);
       setSelectedMwPlanet(null);
+      setSelectedNebula(null);
       setViewport({
         offset: { x: -system.pos.x, y: -system.pos.y },
         zoom: planetaryScale && system.hasConfirmedPlanets ? 225 : 42,
@@ -543,6 +580,17 @@ const App: React.FC = () => {
     []
   );
 
+  const handleJumpToNebula = useCallback((nebula: MappedNebula) => {
+    setSelectedMwSystem(null);
+    setSelectedMwPlanet(null);
+    setSelectedNebula(nebula);
+    setViewport({
+      offset: { x: -nebula.pos.x, y: -nebula.pos.y },
+      zoom: 175,
+      rotation: 0,
+    });
+  }, []);
+
   const handleResetGalacticView = useCallback(() => {
     setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
   }, []);
@@ -551,10 +599,18 @@ const App: React.FC = () => {
     if (!hit) {
       setSelectedMwSystem(null);
       setSelectedMwPlanet(null);
+      setSelectedNebula(null);
       return;
     }
+    if (hit.kind === 'nebula') {
+      setSelectedMwSystem(null);
+      setSelectedMwPlanet(null);
+      setSelectedNebula(hit.nebula);
+      return;
+    }
+    setSelectedNebula(null);
     setSelectedMwSystem(hit.system);
-    setSelectedMwPlanet(hit.kind === 'planet' ? hit.planet ?? null : null);
+    setSelectedMwPlanet(hit.kind === 'planet' ? hit.planet : null);
   }, []);
 
   const handleMilkyWayZoomBoundary = useCallback((message: string) => {
@@ -605,6 +661,66 @@ const App: React.FC = () => {
     const preset = BLACK_HOLE_PRESETS[key];
     setCentralBlackHoleName(`${preset.label} (${preset.realMassLabel})`);
     setConfig(prev => ({ ...prev, blackHoleMass: preset.simMass }));
+  };
+
+  const handleSpawnPhenomenon = (key: CosmicPhenomenonKey) => {
+    const preset = COSMIC_PHENOMENA_PRESETS[key];
+    const angle = Math.random() * Math.PI * 2;
+    const distance = 300 + Math.random() * 190;
+    const vMag = Math.sqrt((G * config.blackHoleMass) / distance) * 0.96;
+
+    const newObj: CelestialObject = {
+      id: `exotic-${key.toLowerCase()}-${Date.now()}`,
+      name: preset.label,
+      presetKey: key,
+      type: preset.celestialType,
+      pos: { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance },
+      vel: { x: -Math.sin(angle) * vMag, y: Math.cos(angle) * vMag },
+      mass: preset.simMass,
+      radius: preset.simRadius,
+      color: preset.color,
+      trail: [],
+    };
+    setConfig(prev => ({ ...prev, activeGalaxyId: null, isPaused: false }));
+    mutateObjects(prev => [...prev, newObj]);
+    setSelectedObjectId(newObj.id);
+  };
+
+  const handleSpawnKilonovaBinary = () => {
+    const stamp = Date.now();
+    const p1 = COSMIC_PHENOMENA_PRESETS.CRAB_PULSAR;
+    const p2 = COSMIC_PHENOMENA_PRESETS.MAGNETAR_SGR1806;
+    const vOrbit = Math.sqrt((G * config.blackHoleMass) / 300);
+
+    const ns1: CelestialObject = {
+      id: `kilonova-ns1-${stamp}`,
+      name: 'GW170817 Primary NS',
+      presetKey: p1.key,
+      type: CelestialType.PULSAR,
+      pos: { x: 268, y: -12 },
+      vel: { x: 0.8, y: vOrbit - 7.8 },
+      mass: 18,
+      radius: 11,
+      color: p1.color,
+      trail: [],
+    };
+    const ns2: CelestialObject = {
+      id: `kilonova-ns2-${stamp}`,
+      name: 'GW170817 Companion NS',
+      presetKey: p2.key,
+      type: CelestialType.PULSAR,
+      pos: { x: 332, y: 12 },
+      vel: { x: -0.8, y: vOrbit + 7.8 },
+      mass: 18,
+      radius: 11,
+      color: p2.color,
+      trail: [],
+    };
+
+    setConfig(prev => ({ ...prev, activeGalaxyId: null, isPaused: false }));
+    mutateObjects(prev => [...prev, ns1, ns2]);
+    setSelectedObjectId(ns1.id);
+    setViewport({ offset: { x: -180, y: 0 }, zoom: 1.15, rotation: 0 });
   };
 
   const handleSpawnSystem = (key: PlanetarySystemKey, replaceExisting: boolean) => {
@@ -665,6 +781,8 @@ const App: React.FC = () => {
           onStellarCollision={handleStellarCollision}
           selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
           selectedMilkyWayPlanetId={selectedMwPlanet?.id ?? null}
+          selectedNebulaId={selectedNebula?.id ?? null}
+          nebulaSpectralMode={nebulaSpectralMode}
           selectedLandmarkId={selectedLandmark?.id ?? null}
           onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
           onSelectExtragalacticLandmark={setSelectedLandmark}
@@ -727,15 +845,21 @@ const App: React.FC = () => {
             zoom={viewport.zoom}
             selectedSystem={selectedMwSystem}
             selectedPlanet={selectedMwPlanet}
+            selectedNebula={selectedNebula}
             selectedLandmark={selectedLandmark}
+            nebulaSpectralMode={nebulaSpectralMode}
+            onChangeNebulaSpectralMode={setNebulaSpectralMode}
             onSelectPlanet={setSelectedMwPlanet}
+            onVisitPlanetSky={(sys, pl) => setVisitedPlanetSky({ system: sys, planet: pl })}
             onZoomToSystem={handleJumpToMilkyWaySystem}
+            onZoomToNebula={handleJumpToNebula}
             onZoomToLandmark={handleJumpToLandmark}
             onResetGalacticView={handleResetGalacticView}
             onExitGalaxy={() => handleExitGalaxyToBackground(config.activeGalaxyId!)}
             onCloseInspector={() => {
               setSelectedMwSystem(null);
               setSelectedMwPlanet(null);
+              setSelectedNebula(null);
               setSelectedLandmark(null);
             }}
           />
@@ -748,6 +872,7 @@ const App: React.FC = () => {
             onToggleTracking={() => setIsTrackingSelected(prev => !prev)}
             onBurn={handleBurnBody}
             onRemove={handleRemoveBody}
+            onVisitSandboxSky={planetId => setSandboxSkyPlanetId(planetId)}
             onClose={() => handleSelectObject(null)}
           />
         )}
@@ -772,6 +897,10 @@ const App: React.FC = () => {
           onChangeLaunchBlackHoleKey={key =>
             setConfig(prev => ({ ...prev, launchBlackHoleKey: key }))
           }
+          launchPhenomenonKey={config.launchPhenomenonKey}
+          onChangeLaunchPhenomenonKey={key =>
+            setConfig(prev => ({ ...prev, launchPhenomenonKey: key }))
+          }
           scaleMode={config.scaleMode}
           onChangeScaleMode={mode => setConfig(prev => ({ ...prev, scaleMode: mode }))}
           onResetCamera={handleResetCamera}
@@ -791,12 +920,17 @@ const App: React.FC = () => {
         onSpawnSystem={handleSpawnSystem}
         onSpawnBlackHole={handleSpawnBlackHole}
         onSetCentralBlackHole={handleSetCentralBlackHole}
+        onSpawnPhenomenon={handleSpawnPhenomenon}
+        onSpawnKilonovaBinary={handleSpawnKilonovaBinary}
         onEnterGalaxy={handleEnterGalaxy}
         onExitGalaxy={() =>
           config.activeGalaxyId && handleExitGalaxyToBackground(config.activeGalaxyId)
         }
         onJumpToMilkyWaySystem={handleJumpToMilkyWaySystem}
+        onJumpToNebula={handleJumpToNebula}
         onJumpToLandmark={handleJumpToLandmark}
+        nebulaSpectralMode={nebulaSpectralMode}
+        onChangeNebulaSpectralMode={setNebulaSpectralMode}
         savedScenarios={savedScenarios}
         onSaveCustomScenario={handleSaveCustomScenario}
         onLoadCustomScenario={handleLoadCustomScenario}
@@ -806,6 +940,34 @@ const App: React.FC = () => {
         isExpanded={isSidebarExpanded}
         toggleExpand={() => setIsSidebarExpanded(prev => !prev)}
       />
+
+      {/* Full-Screen First-Person Planetary Sky Observatory ("Visit Planet" — Native Milky Way) */}
+      {visitedPlanetSky && (
+        <PlanetarySkyView
+          system={visitedPlanetSky.system}
+          planet={visitedPlanetSky.planet}
+          onSwitchPlanet={nextPlanet => {
+            setSelectedMwPlanet(nextPlanet);
+            setVisitedPlanetSky({ system: visitedPlanetSky.system, planet: nextPlanet });
+          }}
+          onExit={() => setVisitedPlanetSky(null)}
+        />
+      )}
+
+      {/* Full-Screen Sandbox Planet Sky View (Relativistic Black Hole & Live Sandbox Bodies Overhead) */}
+      {sandboxSkyPlanetId && (
+        <SandboxPlanetSkyView
+          planetId={sandboxSkyPlanetId}
+          objects={objects}
+          blackHoleMass={config.blackHoleMass}
+          centralBlackHoleName={centralBlackHoleName}
+          isPaused={config.isPaused}
+          timeScale={config.timeScale}
+          onTogglePause={() => setConfig(prev => ({ ...prev, isPaused: !prev.isPaused }))}
+          onChangeTimeScale={scale => setConfig(prev => ({ ...prev, timeScale: scale }))}
+          onExit={() => setSandboxSkyPlanetId(null)}
+        />
+      )}
     </div>
   );
 };

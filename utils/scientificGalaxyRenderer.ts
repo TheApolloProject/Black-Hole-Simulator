@@ -6,6 +6,8 @@ import {
   ScientificGalaxyMeta,
 } from './scientificGalaxiesCatalog';
 import { Vector2 } from '../types';
+import { NebulaSpectralMode } from './nebulaCatalog';
+import { getNebulaTexture } from './nebulaRenderer';
 
 interface GalaxyStarDot {
   x: number;
@@ -272,6 +274,7 @@ export const renderExtragalacticLayer = (
   showOverlays: boolean,
   showLabels: boolean,
   selectedLandmarkId: string | null,
+  nebulaSpectralMode: NebulaSpectralMode,
   toScreen: (v: Vector2) => Vector2
 ): void => {
   const assets = getExtragalacticAssets(galaxyMeta.id);
@@ -365,15 +368,11 @@ export const renderExtragalacticLayer = (
       ctx.fill();
     } else if (lm.category === 'HII_NEBULA') {
       ctx.globalCompositeOperation = 'screen';
-      const neb = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, localR * 2.1);
-      neb.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
-      neb.addColorStop(0.35, `${lm.color}aa`);
-      neb.addColorStop(0.7, `${lm.color}33`);
-      neb.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = neb;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, localR * 2.1, 0, Math.PI * 2);
-      ctx.fill();
+      const nebSeed = lm.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0) * 19, 701);
+      const tex = getNebulaTexture('emission', nebSeed, nebulaSpectralMode);
+      const drawR = Math.max(18, localR * 2.1);
+      ctx.globalAlpha = 0.9;
+      ctx.drawImage(tex, sp.x - drawR, sp.y - drawR, drawR * 2, drawR * 2);
     } else {
       const halo = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, localR * 1.9);
       halo.addColorStop(0, '#ffffff');

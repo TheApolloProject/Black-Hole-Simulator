@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+.dev.vars
+.wrangler
+demo-recording.webm
+demo-recording.mp4
 
 # Editor directories and files
 .vscode/*

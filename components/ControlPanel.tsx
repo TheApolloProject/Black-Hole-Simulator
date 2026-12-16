@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
 import { Settings, Play, Pause, RefreshCw, PlusCircle, Grid3X3, Eye, Globe, Sun, Rocket, ChevronsUp, Compass, Clock, RotateCw, Disc, Tag, CircleDot, Maximize2, Navigation, Sparkles, Orbit, Save, FolderOpen, Trash2, Telescope } from 'lucide-react';
-import { BlackHolePresetKey, PlanetarySystemKey, QualityTier, ScientificGalaxyId, SimulationConfig, ViewportState } from '../types';
+import { BlackHolePresetKey, CosmicPhenomenonKey, PlanetarySystemKey, QualityTier, ScientificGalaxyId, SimulationConfig, ViewportState } from '../types';
 import { PLANET_PRESETS, PlanetPresetKey, STAR_PRESETS, StarPresetKey, PLANETARY_SYSTEM_PRESETS, BLACK_HOLE_PRESETS } from '../constants';
+import { COSMIC_PHENOMENA_LIST, COSMIC_PHENOMENA_PRESETS } from '../utils/cosmicPhenomenaCatalog';
 import { SavedCustomScenario } from '../utils/storage';
 import { MAPPED_MILKY_WAY_SYSTEMS, MappedStarSystem } from '../utils/milkyWayCatalog';
+import {
+  MAPPED_MILKY_WAY_NEBULAE,
+  MappedNebula,
+  NebulaSpectralMode,
+} from '../utils/nebulaCatalog';
 import {
   ExtragalacticLandmark,
   SCIENTIFIC_GALAXIES,
@@ -22,10 +28,15 @@ interface ControlPanelProps {
   onSpawnSystem: (key: PlanetarySystemKey, replaceExisting: boolean) => void;
   onSpawnBlackHole: (key: BlackHolePresetKey) => void;
   onSetCentralBlackHole: (key: BlackHolePresetKey) => void;
+  onSpawnPhenomenon: (key: CosmicPhenomenonKey) => void;
+  onSpawnKilonovaBinary: () => void;
   onEnterGalaxy: (galaxyId: ScientificGalaxyId) => void;
   onExitGalaxy: () => void;
   onJumpToMilkyWaySystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
+  onJumpToNebula: (nebula: MappedNebula) => void;
   onJumpToLandmark: (landmark: ExtragalacticLandmark) => void;
+  nebulaSpectralMode: NebulaSpectralMode;
+  onChangeNebulaSpectralMode: (mode: NebulaSpectralMode) => void;
   savedScenarios: SavedCustomScenario[];
   onSaveCustomScenario: (name: string) => void;
   onLoadCustomScenario: (scenario: SavedCustomScenario) => void;
@@ -48,10 +59,15 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onSpawnSystem,
   onSpawnBlackHole,
   onSetCentralBlackHole,
+  onSpawnPhenomenon,
+  onSpawnKilonovaBinary,
   onEnterGalaxy,
   onExitGalaxy,
   onJumpToMilkyWaySystem,
+  onJumpToNebula,
   onJumpToLandmark,
+  nebulaSpectralMode,
+  onChangeNebulaSpectralMode,
   savedScenarios,
   onSaveCustomScenario,
   onLoadCustomScenario,
@@ -65,6 +81,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const [selectedStar, setSelectedStar] = useState<StarPresetKey>('SUN');
   const [selectedSystem, setSelectedSystem] = useState<PlanetarySystemKey>('SOLAR_SYSTEM');
   const [selectedBlackHole, setSelectedBlackHole] = useState<BlackHolePresetKey>('SGR_A_STAR');
+  const [selectedPhenomenon, setSelectedPhenomenon] = useState<CosmicPhenomenonKey>('QUASAR_3C273');
   const [selectedGalaxyId, setSelectedGalaxyId] = useState<ScientificGalaxyId>('milky_way');
   const [scenarioName, setScenarioName] = useState('');
   
@@ -158,14 +175,64 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       className="rounded bg-slate-800 border-slate-600 text-cyan-500 focus:ring-0"
                     />
                   </div>
+                  <div className="flex items-center justify-between text-xs text-slate-300">
+                    <span>Nebula Spectrum</span>
+                    <div className="inline-flex rounded-md bg-slate-900 p-0.5 border border-slate-700 text-[10px]">
+                      <button
+                        onClick={() => onChangeNebulaSpectralMode('optical')}
+                        className={`px-2 py-0.5 rounded transition ${
+                          nebulaSpectralMode === 'optical'
+                            ? 'bg-cyan-600 text-white font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        HST Optical
+                      </button>
+                      <button
+                        onClick={() => onChangeNebulaSpectralMode('jwst_ir')}
+                        className={`px-2 py-0.5 rounded transition ${
+                          nebulaSpectralMode === 'jwst_ir'
+                            ? 'bg-amber-600 text-white font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        JWST IR
+                      </button>
+                    </div>
+                  </div>
                   <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-300/90 pt-1">
                     {config.activeGalaxyId === 'milky_way'
-                      ? 'Galactic Navigator (Mapped Systems)'
+                      ? 'Galactic Navigator (Stars & Nebulae)'
                       : `${SCIENTIFIC_GALAXIES[config.activeGalaxyId].shortName} Mapped Landmarks`}
                   </div>
-                  <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
-                    {config.activeGalaxyId === 'milky_way'
-                      ? MAPPED_MILKY_WAY_SYSTEMS.map(sys => (
+                  <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                    {config.activeGalaxyId === 'milky_way' ? (
+                      <>
+                        <div className="text-[9px] font-mono uppercase text-teal-300/80 pt-0.5 pb-0.5">
+                          Mapped Nebulae &amp; Gas Clouds
+                        </div>
+                        {MAPPED_MILKY_WAY_NEBULAE.map(neb => (
+                          <button
+                            key={neb.id}
+                            onClick={() => onJumpToNebula(neb)}
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-teal-900/50 text-left transition"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: neb.color }}
+                              />
+                              <span className="text-[11px] text-slate-200 truncate">{neb.name}</span>
+                            </div>
+                            <span className="text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300">
+                              Cloud
+                            </span>
+                          </button>
+                        ))}
+                        <div className="text-[9px] font-mono uppercase text-cyan-300/80 pt-1.5 pb-0.5">
+                          Mapped Star &amp; Planetary Systems
+                        </div>
+                        {MAPPED_MILKY_WAY_SYSTEMS.map(sys => (
                           <button
                             key={sys.id}
                             onClick={() => onJumpToMilkyWaySystem(sys, sys.hasConfirmedPlanets)}
@@ -188,28 +255,75 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                               {sys.hasConfirmedPlanets ? `${sys.planets.length}P` : 'Star'}
                             </span>
                           </button>
-                        ))
-                      : SCIENTIFIC_GALAXIES[config.activeGalaxyId].landmarks.map(lm => (
-                          <button
-                            key={lm.id}
-                            onClick={() => onJumpToLandmark(lm)}
-                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-left transition"
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: lm.color }}
-                              />
-                              <span className="text-[11px] text-slate-200 truncate">{lm.name}</span>
-                            </div>
-                            <span className="text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                              {lm.distanceFromCoreKly === 0 ? 'Core' : `${lm.distanceFromCoreKly}kly`}
-                            </span>
-                          </button>
                         ))}
+                      </>
+                    ) : (
+                      SCIENTIFIC_GALAXIES[config.activeGalaxyId].landmarks.map(lm => (
+                        <button
+                          key={lm.id}
+                          onClick={() => onJumpToLandmark(lm)}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-left transition"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: lm.color }}
+                            />
+                            <span className="text-[11px] text-slate-200 truncate">{lm.name}</span>
+                          </div>
+                          <span className="text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                            {lm.distanceFromCoreKly === 0 ? 'Core' : `${lm.distanceFromCoreKly}kly`}
+                          </span>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Exotic Cosmic Phenomena (Quasars, Pulsars, Magnetars, Kilonovae, White Dwarfs, HH Jets) */}
+            <div className="space-y-2.5 bg-gradient-to-br from-fuchsia-950/40 to-slate-950/60 p-3.5 rounded-xl border border-fuchsia-500/30">
+              <div className="flex items-center justify-between">
+                <label className="text-xs uppercase tracking-wider text-fuchsia-300 font-semibold flex items-center gap-1.5">
+                  <Sparkles size={14} /> Exotic Phenomena
+                </label>
+                <span className="text-[9px] font-mono text-fuchsia-200/80 bg-fuchsia-950/80 px-1.5 py-0.5 rounded border border-fuchsia-500/30">
+                  {COSMIC_PHENOMENA_PRESETS[selectedPhenomenon].category}
+                </span>
+              </div>
+
+              <select
+                value={selectedPhenomenon}
+                onChange={e => setSelectedPhenomenon(e.target.value as CosmicPhenomenonKey)}
+                className="w-full bg-slate-900/90 border border-fuchsia-500/40 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-fuchsia-400"
+              >
+                {COSMIC_PHENOMENA_LIST.map(ph => (
+                  <option key={ph.key} value={ph.key}>
+                    {ph.label} ({ph.realMassLabel})
+                  </option>
+                ))}
+              </select>
+
+              <p className="text-[10.5px] text-slate-300 leading-relaxed">
+                {COSMIC_PHENOMENA_PRESETS[selectedPhenomenon].summary}
+              </p>
+
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => onSpawnPhenomenon(selectedPhenomenon)}
+                  className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-fuchsia-600 hover:bg-fuchsia-500 text-white transition"
+                >
+                  Spawn Object
+                </button>
+                <button
+                  onClick={onSpawnKilonovaBinary}
+                  className="py-1.5 px-2.5 rounded-lg text-[11px] font-semibold bg-cyan-700/80 hover:bg-cyan-600 text-cyan-100 border border-cyan-400/40 transition"
+                  title="Spawn two inspiraling neutron stars to trigger a GW170817-class Kilonova merger"
+                >
+                  Kilonova
+                </button>
+              </div>
             </div>
 
             {/* Playback */}

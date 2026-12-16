@@ -11,8 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import { BLACK_HOLE_PRESETS, SCENARIOS } from '../constants';
+import { COSMIC_PHENOMENA_LIST } from '../utils/cosmicPhenomenaCatalog';
 import {
   BlackHolePresetKey,
+  CosmicPhenomenonKey,
   InteractionMode,
   LaunchBodyType,
   ScaleMode,
@@ -32,6 +34,8 @@ interface PlaybackDockProps {
   onChangeLaunchBodyType: (type: LaunchBodyType) => void;
   launchBlackHoleKey: BlackHolePresetKey;
   onChangeLaunchBlackHoleKey: (key: BlackHolePresetKey) => void;
+  launchPhenomenonKey: CosmicPhenomenonKey;
+  onChangeLaunchPhenomenonKey: (key: CosmicPhenomenonKey) => void;
   scaleMode: ScaleMode;
   onChangeScaleMode: (mode: ScaleMode) => void;
   onResetCamera: () => void;
@@ -61,6 +65,8 @@ const PlaybackDock: React.FC<PlaybackDockProps> = ({
   onChangeLaunchBodyType,
   launchBlackHoleKey,
   onChangeLaunchBlackHoleKey,
+  launchPhenomenonKey,
+  onChangeLaunchPhenomenonKey,
   scaleMode,
   onChangeScaleMode,
   onResetCamera,
@@ -194,24 +200,27 @@ const PlaybackDock: React.FC<PlaybackDockProps> = ({
                   { id: 'PLANET', label: 'PLANET', group: 'body' },
                   { id: 'STAR', label: 'STAR', group: 'body' },
                   { id: 'BLACK_HOLE', label: 'BLACK HOLE', group: 'bh' },
+                  { id: 'PHENOMENON', label: 'EXOTIC', group: 'exotic' },
                   { id: 'SOLAR_SYSTEM', label: 'SOLAR', group: 'sys' },
                   { id: 'KEPLER_90', label: 'KEPLER-90', group: 'sys' },
                   { id: 'TRAPPIST_1', label: 'TRAPPIST-1', group: 'sys' },
-                ] as Array<{ id: LaunchBodyType; label: string; group: 'body' | 'bh' | 'sys' }>
+                ] as Array<{ id: LaunchBodyType; label: string; group: 'body' | 'bh' | 'exotic' | 'sys' }>
               ).map((item, idx) => {
                 const active = launchBodyType === item.id;
                 const activeClass =
                   item.group === 'bh'
                     ? 'bg-purple-500/30 border-purple-400/70 text-purple-200'
-                    : item.group === 'sys'
-                      ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-200'
-                      : 'bg-amber-500/20 border-amber-400/60 text-amber-200';
+                    : item.group === 'exotic'
+                      ? 'bg-fuchsia-500/30 border-fuchsia-400/70 text-fuchsia-200'
+                      : item.group === 'sys'
+                        ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-200'
+                        : 'bg-amber-500/20 border-amber-400/60 text-amber-200';
                 return (
                   <button
                     key={item.id}
                     onClick={() => onChangeLaunchBodyType(item.id)}
                     className={`px-1.5 py-1 rounded text-[10px] font-mono border transition ${
-                      idx === 4 ? 'ml-1' : ''
+                      idx === 5 ? 'ml-1' : ''
                     } ${
                       active
                         ? activeClass
@@ -220,9 +229,11 @@ const PlaybackDock: React.FC<PlaybackDockProps> = ({
                     title={
                       item.group === 'bh'
                         ? 'Launch a real cataloged black hole'
-                        : item.group === 'sys'
-                          ? `Launch complete ${item.label} planetary system`
-                          : `Launch ${item.label.toLowerCase()}`
+                        : item.group === 'exotic'
+                          ? 'Launch a Quasar, Pulsar, Magnetar, White Dwarf or HH Jet'
+                          : item.group === 'sys'
+                            ? `Launch complete ${item.label} planetary system`
+                            : `Launch ${item.label.toLowerCase()}`
                     }
                   >
                     {item.label}
@@ -240,6 +251,21 @@ const PlaybackDock: React.FC<PlaybackDockProps> = ({
                   {Object.entries(BLACK_HOLE_PRESETS).map(([key, bh]) => (
                     <option key={key} value={key}>
                       {bh.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {launchBodyType === 'PHENOMENON' && (
+                <select
+                  value={launchPhenomenonKey}
+                  onChange={e => onChangeLaunchPhenomenonKey(e.target.value as CosmicPhenomenonKey)}
+                  className="ml-1 bg-slate-900 border border-fuchsia-500/50 rounded px-1.5 py-0.5 text-[10px] font-mono text-fuchsia-200 focus:outline-none focus:border-fuchsia-400"
+                  title="Select exotic cosmic phenomenon to launch"
+                >
+                  {COSMIC_PHENOMENA_LIST.map(ph => (
+                    <option key={ph.key} value={ph.key}>
+                      {ph.label}
                     </option>
                   ))}
                 </select>
