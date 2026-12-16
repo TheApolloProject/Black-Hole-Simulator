@@ -14,4 +14,29 @@ export default defineConfig(() => ({
       '@': path.resolve(__dirname, '.'),
     },
   },
+  build: {
+    target: 'es2022',
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'icons-vendor';
+          }
+          if (
+            id.includes('/utils/milkyWayCatalog') ||
+            id.includes('/utils/scientificGalaxiesCatalog') ||
+            id.includes('/utils/nebulaCatalog') ||
+            id.includes('/utils/constellationCatalog') ||
+            id.includes('/utils/cosmicPhenomenaCatalog')
+          ) {
+            return 'observatory-catalogs';
+          }
+        },
+      },
+    },
+  },
 }));

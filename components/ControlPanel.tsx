@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Settings, Play, Pause, RefreshCw, PlusCircle, Grid3X3, Eye, Globe, Sun, Rocket, ChevronsUp, Compass, Clock, RotateCw, Disc, Tag, CircleDot, Maximize2, Navigation, Sparkles, Orbit, Save, FolderOpen, Trash2, Telescope } from 'lucide-react';
-import { BlackHolePresetKey, PlanetarySystemKey, QualityTier, ScientificGalaxyId, SimulationConfig, ViewportState } from '../types';
+import { BlackHolePresetKey, CosmicPhenomenonKey, PlanetarySystemKey, QualityTier, ScientificGalaxyId, SimulationConfig, ViewportState } from '../types';
 import { PLANET_PRESETS, PlanetPresetKey, STAR_PRESETS, StarPresetKey, PLANETARY_SYSTEM_PRESETS, BLACK_HOLE_PRESETS } from '../constants';
+import { COSMIC_PHENOMENA_LIST, COSMIC_PHENOMENA_PRESETS } from '../utils/cosmicPhenomenaCatalog';
 import { SavedCustomScenario } from '../utils/storage';
 import { MAPPED_MILKY_WAY_SYSTEMS, MappedStarSystem } from '../utils/milkyWayCatalog';
 import {
@@ -27,6 +28,8 @@ interface ControlPanelProps {
   onSpawnSystem: (key: PlanetarySystemKey, replaceExisting: boolean) => void;
   onSpawnBlackHole: (key: BlackHolePresetKey) => void;
   onSetCentralBlackHole: (key: BlackHolePresetKey) => void;
+  onSpawnPhenomenon: (key: CosmicPhenomenonKey) => void;
+  onSpawnKilonovaBinary: () => void;
   onEnterGalaxy: (galaxyId: ScientificGalaxyId) => void;
   onExitGalaxy: () => void;
   onJumpToMilkyWaySystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
@@ -56,6 +59,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onSpawnSystem,
   onSpawnBlackHole,
   onSetCentralBlackHole,
+  onSpawnPhenomenon,
+  onSpawnKilonovaBinary,
   onEnterGalaxy,
   onExitGalaxy,
   onJumpToMilkyWaySystem,
@@ -76,6 +81,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const [selectedStar, setSelectedStar] = useState<StarPresetKey>('SUN');
   const [selectedSystem, setSelectedSystem] = useState<PlanetarySystemKey>('SOLAR_SYSTEM');
   const [selectedBlackHole, setSelectedBlackHole] = useState<BlackHolePresetKey>('SGR_A_STAR');
+  const [selectedPhenomenon, setSelectedPhenomenon] = useState<CosmicPhenomenonKey>('QUASAR_3C273');
   const [selectedGalaxyId, setSelectedGalaxyId] = useState<ScientificGalaxyId>('milky_way');
   const [scenarioName, setScenarioName] = useState('');
   
@@ -274,6 +280,50 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Exotic Cosmic Phenomena (Quasars, Pulsars, Magnetars, Kilonovae, White Dwarfs, HH Jets) */}
+            <div className="space-y-2.5 bg-gradient-to-br from-fuchsia-950/40 to-slate-950/60 p-3.5 rounded-xl border border-fuchsia-500/30">
+              <div className="flex items-center justify-between">
+                <label className="text-xs uppercase tracking-wider text-fuchsia-300 font-semibold flex items-center gap-1.5">
+                  <Sparkles size={14} /> Exotic Phenomena
+                </label>
+                <span className="text-[9px] font-mono text-fuchsia-200/80 bg-fuchsia-950/80 px-1.5 py-0.5 rounded border border-fuchsia-500/30">
+                  {COSMIC_PHENOMENA_PRESETS[selectedPhenomenon].category}
+                </span>
+              </div>
+
+              <select
+                value={selectedPhenomenon}
+                onChange={e => setSelectedPhenomenon(e.target.value as CosmicPhenomenonKey)}
+                className="w-full bg-slate-900/90 border border-fuchsia-500/40 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-fuchsia-400"
+              >
+                {COSMIC_PHENOMENA_LIST.map(ph => (
+                  <option key={ph.key} value={ph.key}>
+                    {ph.label} ({ph.realMassLabel})
+                  </option>
+                ))}
+              </select>
+
+              <p className="text-[10.5px] text-slate-300 leading-relaxed">
+                {COSMIC_PHENOMENA_PRESETS[selectedPhenomenon].summary}
+              </p>
+
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => onSpawnPhenomenon(selectedPhenomenon)}
+                  className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-fuchsia-600 hover:bg-fuchsia-500 text-white transition"
+                >
+                  Spawn Object
+                </button>
+                <button
+                  onClick={onSpawnKilonovaBinary}
+                  className="py-1.5 px-2.5 rounded-lg text-[11px] font-semibold bg-cyan-700/80 hover:bg-cyan-600 text-cyan-100 border border-cyan-400/40 transition"
+                  title="Spawn two inspiraling neutron stars to trigger a GW170817-class Kilonova merger"
+                >
+                  Kilonova
+                </button>
+              </div>
             </div>
 
             {/* Playback */}
