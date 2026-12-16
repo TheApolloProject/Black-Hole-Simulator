@@ -6,6 +6,7 @@ import BodyInspector from './components/BodyInspector';
 import PlaybackDock from './components/PlaybackDock';
 import MilkyWayInspector from './components/MilkyWayInspector';
 import PlanetarySkyView from './components/PlanetarySkyView';
+import SandboxPlanetSkyView from './components/SandboxPlanetSkyView';
 import { MappedExoplanet, MappedStarSystem } from './utils/milkyWayCatalog';
 import { MilkyWayHitResult } from './utils/milkyWayRenderer';
 import {
@@ -180,6 +181,7 @@ const App: React.FC = () => {
     system: MappedStarSystem;
     planet: MappedExoplanet;
   } | null>(null);
+  const [sandboxSkyPlanetId, setSandboxSkyPlanetId] = useState<string | null>(null);
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>([]);
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
@@ -870,6 +872,7 @@ const App: React.FC = () => {
             onToggleTracking={() => setIsTrackingSelected(prev => !prev)}
             onBurn={handleBurnBody}
             onRemove={handleRemoveBody}
+            onVisitSandboxSky={planetId => setSandboxSkyPlanetId(planetId)}
             onClose={() => handleSelectObject(null)}
           />
         )}
@@ -938,7 +941,7 @@ const App: React.FC = () => {
         toggleExpand={() => setIsSidebarExpanded(prev => !prev)}
       />
 
-      {/* Full-Screen First-Person Planetary Sky Observatory ("Visit Planet") */}
+      {/* Full-Screen First-Person Planetary Sky Observatory ("Visit Planet" — Native Milky Way) */}
       {visitedPlanetSky && (
         <PlanetarySkyView
           system={visitedPlanetSky.system}
@@ -948,6 +951,21 @@ const App: React.FC = () => {
             setVisitedPlanetSky({ system: visitedPlanetSky.system, planet: nextPlanet });
           }}
           onExit={() => setVisitedPlanetSky(null)}
+        />
+      )}
+
+      {/* Full-Screen Sandbox Planet Sky View (Relativistic Black Hole & Live Sandbox Bodies Overhead) */}
+      {sandboxSkyPlanetId && (
+        <SandboxPlanetSkyView
+          planetId={sandboxSkyPlanetId}
+          objects={objects}
+          blackHoleMass={config.blackHoleMass}
+          centralBlackHoleName={centralBlackHoleName}
+          isPaused={config.isPaused}
+          timeScale={config.timeScale}
+          onTogglePause={() => setConfig(prev => ({ ...prev, isPaused: !prev.isPaused }))}
+          onChangeTimeScale={scale => setConfig(prev => ({ ...prev, timeScale: scale }))}
+          onExit={() => setSandboxSkyPlanetId(null)}
         />
       )}
     </div>
