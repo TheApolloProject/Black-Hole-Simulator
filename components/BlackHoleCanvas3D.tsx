@@ -250,18 +250,36 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const ejectaParticlesRef = useRef<StellarEjectaParticle[]>([]);
   const lastVersionRef = useRef<number>(objectsVersion);
 
+  const initialTargetX = -viewport.offset.x;
+  const initialTargetZ = -viewport.offset.y;
+  const initialRadius =
+    config.activeGalaxyId !== null
+      ? Math.max(24, Math.min(3600, 560 / Math.max(0.15, viewport.zoom)))
+      : Math.max(140, Math.min(12000, BASE_ZOOM_RADIUS / Math.max(0.08, viewport.zoom)));
+
   const camTargetStateRef = useRef<SphericalCameraState>({
     theta: PRESET_VIEWS[cameraPreset].theta,
     phi: PRESET_VIEWS[cameraPreset].phi,
-    radius: PRESET_VIEWS[cameraPreset].radius,
-    target: new THREE.Vector3(0, 0, 0),
+    radius: initialRadius,
+    target: new THREE.Vector3(initialTargetX, 0, initialTargetZ),
   });
   const camCurrentStateRef = useRef<SphericalCameraState>({
     theta: PRESET_VIEWS[cameraPreset].theta,
     phi: PRESET_VIEWS[cameraPreset].phi,
-    radius: PRESET_VIEWS[cameraPreset].radius,
-    target: new THREE.Vector3(0, 0, 0),
+    radius: initialRadius,
+    target: new THREE.Vector3(initialTargetX, 0, initialTargetZ),
   });
+  const pendingFocusKeyRef = useRef<string | null>(
+    selectedMilkyWaySystemId
+      ? `sys:${selectedMilkyWaySystemId}`
+      : selectedNebulaId
+        ? `neb:${selectedNebulaId}`
+        : selectedLandmarkId
+          ? `lm:${selectedLandmarkId}`
+          : null
+  );
+  const presetMountedRef = useRef(false);
+  const prevGalaxyIdRef = useRef<ScientificGalaxyId | null>(config.activeGalaxyId);
 
   useEffect(() => {
     configRef.current = config;
@@ -304,8 +322,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
 
   // Smoothly fly 3D camera when selecting a Milky Way system, nebula, or extragalactic landmark
   useEffect(() => {
-    const bundle = galaxyBundleRef.current;
-    if (!bundle) return;
     const key = selectedMilkyWaySystemId
       ? `sys:${selectedMilkyWaySystemId}`
       : selectedNebulaId
@@ -313,23 +329,34 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         : selectedLandmarkId
           ? `lm:${selectedLandmarkId}`
           : null;
-    if (!key) return;
+    pendingFocusKeyRef.current = key;
+    const bundle = galaxyBundleRef.current;
+    if (!bundle || !key) return;
     const focus = bundle.focusPoints.get(key);
     if (focus) {
       camTargetStateRef.current.target.copy(focus.pos);
       camTargetStateRef.current.radius = focus.recommendedRadius;
       camTargetStateRef.current.phi = 0.92;
+      pendingFocusKeyRef.current = null;
     }
   }, [selectedMilkyWaySystemId, selectedNebulaId, selectedLandmarkId]);
 
-  // Frame full 3D galaxy nicely when entering galaxy mode
+  // Frame full 3D galaxy nicely only when newly entering a galaxy without an explicit target
   useEffect(() => {
-    if (config.activeGalaxyId !== null) {
-      camTargetStateRef.current.target.set(0, 0, 0);
-      camTargetStateRef.current.radius = 2400;
-      camTargetStateRef.current.phi = 0.88;
+    if (config.activeGalaxyId !== prevGalaxyIdRef.current) {
+      prevGalaxyIdRef.current = config.activeGalaxyId;
+      if (
+        config.activeGalaxyId !== null &&
+        !selectedMilkyWaySystemId &&
+        !selectedNebulaId &&
+        !selectedLandmarkId
+      ) {
+        camTargetStateRef.current.target.set(0, 0, 0);
+        camTargetStateRef.current.radius = 2400;
+        camTargetStateRef.current.phi = 0.88;
+      }
     }
-  }, [config.activeGalaxyId]);
+  }, [config.activeGalaxyId, selectedMilkyWaySystemId, selectedNebulaId, selectedLandmarkId]);
 
   // Sync external mutations (spawn, scenario load, burn, remove) into live physics ref
   useEffect(() => {
@@ -346,11 +373,15 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   }, [objects, objectsVersion]);
 
   useEffect(() => {
+    if (!presetMountedRef.current) {
+      presetMountedRef.current = true;
+      return;
+    }
     const p = PRESET_VIEWS[cameraPreset];
     camTargetStateRef.current.theta = p.theta;
     camTargetStateRef.current.phi = p.phi;
     camTargetStateRef.current.radius = p.radius;
-    if (!isTrackingRef.current) {
+    if (!isTrackingRef.current && configRef.current.activeGalaxyId === null) {
       camTargetStateRef.current.target.set(0, 0, 0);
     }
   }, [cameraPreset, cameraResetSignal]);
@@ -665,6 +696,19 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const bundle = buildGalaxy3DScene(nextGalaxyId, sharedRes, nebulaSpectralModeRef.current);
         galaxyBundleRef.current = bundle;
         galaxyRootGroup.add(bundle.group);
+        // Apply any queued focus target (e.g. switching 2D -> 3D at Solar System, or jumping to Helix / HR 8799)
+        const pendingKey = pendingFocusKeyRef.current;
+        if (pendingKey) {
+          const focus = bundle.focusPoints.get(pendingKey);
+          if (focus) {
+            camTargetStateRef.current.target.copy(focus.pos);
+            camTargetStateRef.current.radius = focus.recommendedRadius;
+            camTargetStateRef.current.phi = 0.92;
+            camCurrentStateRef.current.target.copy(focus.pos);
+            camCurrentStateRef.current.radius = focus.recommendedRadius;
+            pendingFocusKeyRef.current = null;
+          }
+        }
       }
     };
 
@@ -756,8 +800,9 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const camTarget = camTargetStateRef.current;
 
         if (prevPinchDist > 0) {
+          const minR = configRef.current.activeGalaxyId !== null ? 14 : 95;
           const zoomRatio = prevPinchDist / curDist;
-          camTarget.radius = Math.max(95, Math.min(14500, camTarget.radius * zoomRatio));
+          camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * zoomRatio));
         }
 
         const dxMid = curMidX - prevPinchMidX;
@@ -923,8 +968,9 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const camTarget = camTargetStateRef.current;
+      const minR = configRef.current.activeGalaxyId !== null ? 14 : 95;
       const factor = Math.exp(e.deltaY * 0.0012);
-      camTarget.radius = Math.max(95, Math.min(14500, camTarget.radius * factor));
+      camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * factor));
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();

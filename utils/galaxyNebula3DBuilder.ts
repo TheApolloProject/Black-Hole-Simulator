@@ -381,7 +381,7 @@ export function buildGalaxy3DScene(
   if (galaxyId === 'milky_way') {
     for (const sys of MAPPED_MILKY_WAY_SYSTEMS) {
       const sysPos = new THREE.Vector3(sys.pos.x, 8, sys.pos.y);
-      focusPoints.set(`sys:${sys.id}`, { pos: sysPos.clone(), recommendedRadius: 85 });
+      focusPoints.set(`sys:${sys.id}`, { pos: sysPos.clone(), recommendedRadius: 52 });
 
       const sysGroup = new THREE.Group();
       sysGroup.position.copy(sysPos);
@@ -454,7 +454,7 @@ export function buildGalaxy3DScene(
       nebulaEntries.push(built.entry);
       focusPoints.set(`neb:${neb.id}`, {
         pos: new THREE.Vector3(neb.pos.x, 10, neb.pos.y),
-        recommendedRadius: 115,
+        recommendedRadius: 64,
       });
     }
     applyNebulaSpectralMode3D(nebulaEntries, spectralMode);
