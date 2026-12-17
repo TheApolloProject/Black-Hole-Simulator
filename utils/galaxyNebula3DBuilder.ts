@@ -15,10 +15,15 @@ import {
   MappedNebula,
   NebulaSpectralMode,
 } from './nebulaCatalog';
-import { Shared3DResources } from './celestial3DFactory';
+import {
+  createRingMesh,
+  getOrCreateSurfaceTexture,
+  Shared3DResources,
+} from './celestial3DFactory';
 
 export interface Galaxy3DPlanetOrbit {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  spinMesh?: THREE.Mesh;
   center: THREE.Vector3;
   orbitR: number;
   speed: number;
@@ -39,6 +44,7 @@ export interface Galaxy3DSceneBundle {
   pickables: THREE.Object3D[];
   nebulaEntries: Galaxy3DNebulaEntry[];
   planetOrbits: Galaxy3DPlanetOrbit[];
+  starSpinMeshes: THREE.Mesh[];
   focusPoints: Map<string, { pos: THREE.Vector3; recommendedRadius: number }>;
   dispose: () => void;
 }
@@ -78,11 +84,11 @@ export function applyNebulaSpectralMode3D(
     const colAttr = entry.gasPoints.geometry.attributes.color as THREE.BufferAttribute;
     colAttr.array = isIr ? entry.irColors : entry.opticalColors;
     colAttr.needsUpdate = true;
-    (entry.gasPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.72 : 0.88;
+    (entry.gasPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.30 : 0.36;
     // In JWST Infrared, dust turns translucent and embedded newborn protostars blaze brightly
     entry.protostarPoints.visible = true;
-    (entry.protostarPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.98 : 0.28;
-    (entry.protostarPoints.material as THREE.PointsMaterial).size = isIr ? 9.5 : 4.5;
+    (entry.protostarPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.92 : 0.24;
+    (entry.protostarPoints.material as THREE.PointsMaterial).size = isIr ? 5.5 : 3.0;
   }
 }
 
@@ -95,12 +101,12 @@ function buildVolumetricNebula3D(
   group.position.copy(basePos);
 
   const rand = mulberry32(nebula.seed * 73 + 17);
-  const cloudCount = 260;
+  const cloudCount = 110;
   const positions = new Float32Array(cloudCount * 3);
   const opticalColors = new Float32Array(cloudCount * 3);
   const irColors = new Float32Array(cloudCount * 3);
 
-  const span = Math.max(26, nebula.visualRadius * 22);
+  const span = Math.max(18, nebula.visualRadius * 15);
   const optPrimary = new THREE.Color(nebula.color || '#2dd4bf');
   const optSecondary =
     nebula.archetype === 'pillars'
@@ -174,11 +180,11 @@ function buildVolumetricNebula3D(
   gasGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   gasGeom.setAttribute('color', new THREE.BufferAttribute(opticalColors, 3));
   const gasMat = new THREE.PointsMaterial({
-    size: 24,
+    size: 11,
     map: sharedRes.glowTexture,
     vertexColors: true,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.36,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -248,6 +254,7 @@ export function buildGalaxy3DScene(
   const pickables: THREE.Object3D[] = [];
   const nebulaEntries: Galaxy3DNebulaEntry[] = [];
   const planetOrbits: Galaxy3DPlanetOrbit[] = [];
+  const starSpinMeshes: THREE.Mesh[] = [];
   const focusPoints = new Map<string, { pos: THREE.Vector3; recommendedRadius: number }>();
 
   // 1. 3D Volumetric Galaxy Star Cloud (5,400 stars with 3D bulge, bar, spiral arms & disk warp)
@@ -352,11 +359,11 @@ export function buildGalaxy3DScene(
   galaxyGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   galaxyGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const galaxyMat = new THREE.PointsMaterial({
-    size: 16,
+    size: 8.5,
     map: sharedRes.glowTexture,
     vertexColors: true,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -381,64 +388,132 @@ export function buildGalaxy3DScene(
   if (galaxyId === 'milky_way') {
     for (const sys of MAPPED_MILKY_WAY_SYSTEMS) {
       const sysPos = new THREE.Vector3(sys.pos.x, 8, sys.pos.y);
-      focusPoints.set(`sys:${sys.id}`, { pos: sysPos.clone(), recommendedRadius: 52 });
+      const starR = Math.max(1.8, Math.min(3.5, 2.2 * Math.cbrt(Math.max(0.1, sys.massSolar))));
+      focusPoints.set(`sys:${sys.id}`, {
+        pos: sysPos.clone(),
+        recommendedRadius: sys.planets.length > 0 ? 36 : 24,
+      });
 
       const sysGroup = new THREE.Group();
       sysGroup.position.copy(sysPos);
 
-      // Clickable Star Core
+      // Realistic procedural convective photosphere texture for the host star
+      const starTex = getOrCreateSurfaceTexture(
+        sys.starPresetKey || sys.spectralType || 'STAR',
+        sys.starColor || '#fde68a',
+        true,
+        sharedRes.surfaceTextures
+      );
       const starMesh = new THREE.Mesh(
         sharedRes.sphereGeom,
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(sys.starColor || '#fde68a') })
+        new THREE.MeshBasicMaterial({ map: starTex, color: 0xffffff })
       );
-      starMesh.scale.setScalar(6.5);
+      starMesh.scale.setScalar(starR);
       starMesh.userData = { mwSystemId: sys.id };
       sysGroup.add(starMesh);
       pickables.push(starMesh);
+      starSpinMeshes.push(starMesh);
 
-      // Beacon Halo Sprite
+      // Balanced Luminous Corona Halo Sprite (sized proportionally to the star)
       const halo = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: sharedRes.glowTexture,
-          color: new THREE.Color(sys.starColor || '#38bdf8'),
+          color: new THREE.Color(sys.starColor || '#fde68a'),
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.68,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      halo.scale.set(28, 28, 1);
+      const coronaSize = starR * 4.4;
+      halo.scale.set(coronaSize, coronaSize, 1);
       sysGroup.add(halo);
 
-      // Orbiting 3D Confirmed Exoplanets around this mapped star
-      sys.planets.forEach((pl: MappedExoplanet, pIdx: number) => {
-        const orbitR = 14 + pIdx * 8.5;
+      // Orbiting 3D Confirmed Exoplanets with realistic procedural textures, rings & atmospheres
+      sys.planets.forEach((pl: MappedExoplanet) => {
+        const orbitR = starR + 3.4 + pl.visualOrbitR * 16.5;
         const ring = createOrbitRing3D(
           orbitR,
           pl.habitableZone ? 0x34d399 : 0x38bdf8,
-          pl.habitableZone ? 0.55 : 0.3
+          pl.habitableZone ? 0.52 : 0.24
         );
         sysGroup.add(ring);
 
+        const planetNode = new THREE.Group();
+        const planetR = Math.max(0.72, Math.min(2.25, pl.visualRadius * 42));
+        planetNode.scale.setScalar(planetR);
+
+        const preset = (pl.presetKey || pl.name || 'PLANET').toUpperCase();
+        const pTex = getOrCreateSurfaceTexture(
+          preset,
+          pl.color || '#60a5fa',
+          false,
+          sharedRes.surfaceTextures
+        );
         const pMesh = new THREE.Mesh(
           sharedRes.sphereGeom,
           new THREE.MeshStandardMaterial({
-            color: new THREE.Color(pl.color || '#60a5fa'),
-            roughness: 0.55,
+            map: pTex,
+            roughness: 0.68,
+            metalness: 0.06,
             emissive: new THREE.Color(pl.color || '#60a5fa'),
-            emissiveIntensity: 0.32,
+            emissiveIntensity: 0.14,
           })
         );
-        pMesh.scale.setScalar(Math.max(2.6, Math.min(4.8, pl.visualRadius * 1.8)));
         pMesh.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
-        sysGroup.add(pMesh);
+        planetNode.add(pMesh);
         pickables.push(pMesh);
 
+        // Tilted planetary ring systems for Saturn & Uranus
+        if (preset.includes('SATURN')) {
+          const satRing = createRingMesh(1.38, 2.42, sharedRes.saturnRingTexture, 0.46);
+          satRing.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
+          planetNode.add(satRing);
+        } else if (preset.includes('URANUS')) {
+          const urRing = createRingMesh(1.42, 1.92, sharedRes.uranusRingTexture, 1.35);
+          urRing.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
+          planetNode.add(urRing);
+        }
+
+        // Subtle atmospheric Fresnel rim halo for worlds with atmospheres
+        const hasAtmosphere =
+          preset.includes('EARTH') ||
+          preset.includes('VENUS') ||
+          preset.includes('NEPTUNE') ||
+          preset.includes('URANUS') ||
+          preset.includes('MARS') ||
+          pl.habitableZone;
+        if (hasAtmosphere) {
+          const atmoColor = preset.includes('EARTH')
+            ? 0x60a5fa
+            : preset.includes('VENUS')
+              ? 0xfbbf24
+              : preset.includes('MARS')
+                ? 0xf97316
+                : 0x38bdf8;
+          const atmoMesh = new THREE.Mesh(
+            sharedRes.sphereGeom,
+            new THREE.MeshBasicMaterial({
+              color: atmoColor,
+              transparent: true,
+              opacity: 0.22,
+              side: THREE.BackSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          atmoMesh.scale.setScalar(1.14);
+          planetNode.add(atmoMesh);
+        }
+
+        sysGroup.add(planetNode);
+
         planetOrbits.push({
-          mesh: pMesh,
+          mesh: planetNode,
+          spinMesh: pMesh,
           center: new THREE.Vector3(0, 0, 0),
           orbitR,
-          speed: 0.45 / Math.sqrt(Math.max(0.2, orbitR / 14)),
+          speed: 0.42 / Math.sqrt(Math.max(0.25, orbitR / 8)),
           phase: pl.initialPhase,
         });
       });
@@ -454,7 +529,7 @@ export function buildGalaxy3DScene(
       nebulaEntries.push(built.entry);
       focusPoints.set(`neb:${neb.id}`, {
         pos: new THREE.Vector3(neb.pos.x, 10, neb.pos.y),
-        recommendedRadius: 64,
+        recommendedRadius: 48,
       });
     }
     applyNebulaSpectralMode3D(nebulaEntries, spectralMode);
@@ -521,6 +596,7 @@ export function buildGalaxy3DScene(
     pickables,
     nebulaEntries,
     planetOrbits,
+    starSpinMeshes,
     focusPoints,
     dispose,
   };

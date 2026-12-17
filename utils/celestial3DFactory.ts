@@ -155,7 +155,7 @@ export function disposeShared3DResources(res: Shared3DResources): void {
   res.surfaceTextures.clear();
 }
 
-function getOrCreateSurfaceTexture(
+export function getOrCreateSurfaceTexture(
   key: string,
   baseColorHex: string,
   isStar: boolean,
@@ -315,7 +315,7 @@ export interface Body3DRecord {
   isStarLike: boolean;
 }
 
-function createRingMesh(
+export function createRingMesh(
   innerR: number,
   outerR: number,
   texture: THREE.CanvasTexture,

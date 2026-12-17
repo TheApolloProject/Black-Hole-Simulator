@@ -444,6 +444,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const diskKeyLight = new THREE.PointLight(0xffc978, 3.2, 3200, 1.1);
     diskKeyLight.position.set(0, 24, 0);
     scene.add(diskKeyLight);
+    // Local stellar light that tracks the focused Milky Way system so planets have sunlit day/night sides
+    const galaxyStarLight = new THREE.PointLight(0xfff4d6, 3.2, 180, 1.15);
+    galaxyStarLight.visible = false;
+    scene.add(galaxyStarLight);
     const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
     rimLight.position.set(-450, 360, -320);
     scene.add(rimLight);
@@ -800,7 +804,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const camTarget = camTargetStateRef.current;
 
         if (prevPinchDist > 0) {
-          const minR = configRef.current.activeGalaxyId !== null ? 14 : 95;
+          const minR = configRef.current.activeGalaxyId !== null ? 8 : 95;
           const zoomRatio = prevPinchDist / curDist;
           camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * zoomRatio));
         }
@@ -968,7 +972,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const camTarget = camTargetStateRef.current;
-      const minR = configRef.current.activeGalaxyId !== null ? 14 : 95;
+      const minR = configRef.current.activeGalaxyId !== null ? 8 : 95;
       const factor = Math.exp(e.deltaY * 0.0012);
       camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * factor));
     };
@@ -1079,9 +1083,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       horizonMat.colorWrite = isWireframe;
       raymarchQuad.visible = !inGalaxyMode && !isWireframe;
 
-      // Animate 3D galaxy exoplanet orbits & gentle galactic rotation when in galaxy mode
+      // Animate 3D galaxy exoplanet orbits, axial spins & local host-star sunlight when in galaxy mode
+      galaxyStarLight.visible = inGalaxyMode;
+      diskKeyLight.visible = !inGalaxyMode;
       if (inGalaxyMode && galaxyBundleRef.current) {
         const bundle = galaxyBundleRef.current;
+        const spinDt = cfg.isPaused ? 0 : frameDt * Math.max(0.25, cfg.timeScale);
         for (const orb of bundle.planetOrbits) {
           const ang = orb.phase + nowSec * orb.speed * (cfg.isPaused ? 0 : Math.max(0.2, cfg.timeScale));
           orb.mesh.position.set(
@@ -1089,7 +1096,18 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
             orb.center.y,
             orb.center.z + Math.sin(ang) * orb.orbitR
           );
+          if (orb.spinMesh && spinDt > 0) {
+            orb.spinMesh.rotation.y += spinDt * 0.65;
+          }
         }
+        if (spinDt > 0) {
+          for (const starMesh of bundle.starSpinMeshes) {
+            starMesh.rotation.y += spinDt * 0.18;
+          }
+        }
+        // Position local sunlight at the focused/nearest star system so planets show realistic day/night sides
+        galaxyStarLight.position.copy(camCurrentStateRef.current.target);
+        galaxyStarLight.position.y += 2;
       }
 
       // Inclined Launch Plane visual reticle when in launch mode
@@ -1142,11 +1160,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       raymarchUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
       raymarchUniforms.uCamWorld.value.copy(camera.matrixWorld);
 
-      // Sync 3D textured bodies, tidal spaghettification, trails, and velocity arrows
+      // Sync 3D textured bodies, tidal spaghettification, trails, and velocity arrows (sandbox only)
       const activeIds = new Set<string>();
       let selectedPos: THREE.Vector3 | null = null;
       let selectedRadius = 10;
 
+      if (!inGalaxyMode) {
       for (let i = 0; i < liveObjects.length; i++) {
         const obj = liveObjects[i];
         activeIds.add(obj.id);
@@ -1411,6 +1430,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         (ejectaGeom.attributes.color as THREE.BufferAttribute).needsUpdate = true;
         ejectaGeom.setDrawRange(0, eCount);
       }
+      }
 
       // Selection reticle facing camera
       if (!inGalaxyMode && selectedPos) {
@@ -1540,7 +1560,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       />
 
       {/* 3D Camera Angle Presets & Inclined 3D Launch Controls */}
-      <div className="absolute left-2 sm:left-3 bottom-16 sm:bottom-24 z-20 sm:z-30 flex flex-col gap-1.5 pointer-events-auto max-w-[calc(100vw-1rem)]">
+      <div
+        className={`absolute left-2 sm:left-3 z-20 sm:z-30 flex flex-col gap-1.5 pointer-events-auto max-w-[calc(100vw-1rem)] ${
+          config.activeGalaxyId !== null
+            ? 'bottom-32 sm:bottom-36'
+            : 'bottom-16 sm:bottom-24'
+        }`}
+      >
         {isLaunchMode && (
           <div className="bg-cyan-950/88 backdrop-blur-xl border border-cyan-500/50 rounded-xl px-3 py-2 shadow-2xl flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3 text-[10px] font-mono">
