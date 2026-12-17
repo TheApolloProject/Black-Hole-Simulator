@@ -138,7 +138,7 @@ function createPlanetaryRingTexture(variant: 'saturn' | 'uranus'): THREE.CanvasT
 
 export function createShared3DResources(): Shared3DResources {
   return {
-    sphereGeom: new THREE.SphereGeometry(1, 28, 22),
+    sphereGeom: new THREE.SphereGeometry(1, 36, 28),
     glowTexture: createRadialGlowTexture(),
     saturnRingTexture: createPlanetaryRingTexture('saturn'),
     uranusRingTexture: createPlanetaryRingTexture('uranus'),
@@ -165,8 +165,8 @@ export function getOrCreateSurfaceTexture(
   const existing = cache.get(cacheKey);
   if (existing) return existing;
 
-  const w = 192;
-  const h = 96;
+  const w = 256;
+  const h = 128;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -185,11 +185,35 @@ export function getOrCreateSurfaceTexture(
   const bb = baseCol.b * 255;
   const upperKey = key.toUpperCase();
 
+  // Star visual profiles matching 2D photorealistic convective granulation & spectral colors
+  const starSpec =
+    upperKey.includes('BETELGEUSE')
+      ? { core: [255, 206, 134], limb: [195, 48, 24], spot: [110, 22, 12], scale: 3.8, contrast: 0.62, seed: 317 }
+      : upperKey.includes('UY_SCUTI')
+        ? { core: [255, 186, 112], limb: [168, 34, 20], spot: [92, 16, 10], scale: 3.2, contrast: 0.68, seed: 331 }
+        : upperKey.includes('STEPHENSON')
+          ? { core: [255, 168, 96], limb: [148, 26, 18], spot: [78, 12, 10], scale: 2.8, contrast: 0.72, seed: 337 }
+          : upperKey.includes('SIRIUS')
+            ? { core: [255, 255, 255], limb: [168, 212, 255], spot: [130, 182, 245], scale: 10.5, contrast: 0.24, seed: 307 }
+            : upperKey.includes('RIGEL')
+              ? { core: [242, 250, 255], limb: [86, 152, 255], spot: [56, 118, 225], scale: 9.5, contrast: 0.28, seed: 313 }
+              : upperKey.includes('SUN') || upperKey.includes('SOL')
+                ? { core: [255, 250, 224], limb: [245, 148, 38], spot: [185, 76, 16], scale: 9.0, contrast: 0.42, seed: 301 }
+                : {
+                    core: [Math.min(255, br + 42), Math.min(255, bg + 36), Math.min(255, bb + 28)],
+                    limb: [br * 0.78, bg * 0.65, bb * 0.55],
+                    spot: [br * 0.42, bg * 0.3, bb * 0.25],
+                    scale: 7.5,
+                    contrast: 0.42,
+                    seed: 293,
+                  };
+
   for (let py = 0; py < h; py++) {
     const v = (py + 0.5) / h;
     const lat = (0.5 - v) * Math.PI;
     const cosLat = Math.cos(lat);
     const sinLat = Math.sin(lat);
+    const absLat = Math.abs(sinLat);
 
     for (let px = 0; px < w; px++) {
       const u = (px + 0.5) / w;
@@ -203,86 +227,150 @@ export function getOrCreateSurfaceTexture(
       let b = bb;
 
       if (isStar) {
-        // Granulated convective photosphere with bright faculae & darker sunspots
-        const gran = fbm3(sx * 6.5, sy * 6.5, sz * 6.5, 91, 3);
-        const spot = fbm3(sx * 2.6, sy * 2.6, sz * 2.6, 47, 2);
-        const mult = 0.72 + gran * 0.55 - (spot < 0.28 ? (0.28 - spot) * 1.1 : 0);
-        r = clamp255(br * mult + 28 * gran);
-        g = clamp255(bg * mult + 22 * gran);
-        b = clamp255(bb * mult + 18 * gran);
-      } else if (upperKey === 'EARTH') {
-        const cont = fbm3(sx * 2.8, sy * 2.8, sz * 2.8, 13, 3);
-        const clouds = fbm3(sx * 4.6 + 1.2, sy * 4.6, sz * 4.6, 59, 3);
-        const polar = Math.abs(sinLat) > 0.83;
-        if (polar) {
-          r = 238;
-          g = 244;
-          b = 252;
-        } else if (cont > 0.51) {
-          const elev = Math.min(1, (cont - 0.51) * 3.8);
-          r = mix(56, 152, elev);
-          g = mix(128, 126, elev);
-          b = mix(62, 86, elev);
-        } else {
-          const depth = Math.min(1, cont * 1.95);
-          r = mix(14, 34, depth);
-          g = mix(54, 118, depth);
-          b = mix(132, 206, depth);
+        // Boiling convective granulation cells + bright faculae + cooler dark starspots
+        const g1 = fbm3(sx * starSpec.scale, sy * starSpec.scale, sz * starSpec.scale, starSpec.seed, 4);
+        const g2 = fbm3(sx * (starSpec.scale * 2.1), sy * (starSpec.scale * 2.1), sz * (starSpec.scale * 2.1), starSpec.seed + 19, 3);
+        const spot = fbm3(sx * 3.1, sy * 3.1, sz * 3.1, starSpec.seed + 41, 2);
+        const cellT = Math.max(0, Math.min(1, 0.5 + (g1 - 0.5) * (1.2 + starSpec.contrast) + (g2 - 0.5) * 0.45));
+        r = mix(starSpec.limb[0], starSpec.core[0], cellT);
+        g = mix(starSpec.limb[1], starSpec.core[1], cellT);
+        b = mix(starSpec.limb[2], starSpec.core[2], cellT);
+        if (spot < 0.30) {
+          const sMix = Math.min(1, (0.30 - spot) * 4.5);
+          r = mix(r, starSpec.spot[0], sMix);
+          g = mix(g, starSpec.spot[1], sMix);
+          b = mix(b, starSpec.spot[2], sMix);
         }
-        if (clouds > 0.57) {
-          const cAlpha = Math.min(0.85, (clouds - 0.57) * 2.8);
+      } else if (upperKey.includes('MERCURY')) {
+        // Cratered grey-taupe silicate regolith
+        const base = fbm3(sx * 4.2, sy * 4.2, sz * 4.2, 11, 4);
+        const craters = fbm3(sx * 11.5, sy * 11.5, sz * 11.5, 19, 3);
+        const pit = craters < 0.38 ? -0.18 : craters > 0.68 ? 0.12 : 0;
+        const tone = Math.max(0.24, Math.min(0.95, 0.48 + (base - 0.5) * 0.58 + pit));
+        r = tone * 195;
+        g = tone * 186;
+        b = tone * 176;
+      } else if (upperKey.includes('VENUS')) {
+        // Thick banded golden sulfuric acid cloud decks
+        const swirl = fbm3(sx * 3.0, sy * 6.5, sz * 3.0, 23, 4);
+        const band = 0.5 + 0.5 * Math.sin(lat * 9.0 + swirl * 4.5);
+        const t = band * 0.72 + swirl * 0.28;
+        r = mix(204, 248, t);
+        g = mix(152, 224, t);
+        b = mix(84, 165, t);
+      } else if (upperKey.includes('EARTH')) {
+        // Continents (lush green + arid ochre deserts), deep-to-turquoise oceans, clouds & polar caps
+        const cont = fbm3(sx * 2.7 + 1.2, sy * 2.7 - 0.4, sz * 2.7 + 0.8, 37, 4);
+        const detail = fbm3(sx * 7.5, sy * 7.5, sz * 7.5, 43, 3);
+        const clouds = fbm3(sx * 4.2 - 1.5, sy * 5.8 + 0.7, sz * 4.2, 51, 3);
+
+        if (absLat > 0.84 + (cont - 0.5) * 0.14) {
+          r = 238;
+          g = 245;
+          b = 252;
+        } else if (cont > 0.50) {
+          const elev = Math.min(1, (cont - 0.50) * 4.2);
+          const arid = Math.max(0, 1 - Math.abs(absLat - 0.35) * 3.2) * detail;
+          const gr = mix(46, 96, detail);
+          const gg = mix(118, 138, detail);
+          const gb = mix(66, 72, detail);
+          const dr = mix(186, 148, elev);
+          const dg = mix(158, 118, elev);
+          const db = mix(108, 86, elev);
+          const aMix = Math.min(1, arid * 1.15);
+          r = mix(gr, dr, aMix);
+          g = mix(gg, dg, aMix);
+          b = mix(gb, db, aMix);
+        } else {
+          const depth = Math.min(1, (0.50 - cont) * 4.0);
+          r = mix(26, 12, depth);
+          g = mix(118, 46, depth);
+          b = mix(184, 112, depth);
+        }
+        if (clouds > 0.56) {
+          const cAlpha = Math.min(0.88, (clouds - 0.56) * 3.2);
           r = mix(r, 248, cAlpha);
-          g = mix(g, 251, cAlpha);
+          g = mix(g, 250, cAlpha);
           b = mix(b, 255, cAlpha);
         }
-      } else if (upperKey === 'JUPITER') {
-        const warp = fbm3(sx * 3.5, sy * 4.0, sz * 3.5, 27, 3) * 0.16;
-        const band = Math.sin((sinLat + warp) * 18.0);
-        const t = band * 0.5 + 0.5;
-        r = mix(178, 236, t);
-        g = mix(118, 212, t);
-        b = mix(84, 174, t);
-        // Great Red Spot
-        const dSpot = Math.hypot((lat + 0.36) * 2.6, (lon - 2.1) * 1.1);
-        if (dSpot < 0.34) {
-          const sMix = 1 - dSpot / 0.34;
-          r = mix(r, 214, sMix * 0.82);
-          g = mix(g, 82, sMix * 0.82);
-          b = mix(b, 56, sMix * 0.82);
-        }
-      } else if (upperKey === 'SATURN') {
-        const warp = fbm3(sx * 2.5, sy * 3.0, sz * 2.5, 39, 2) * 0.08;
-        const band = Math.sin((sinLat + warp) * 14.0) * 0.5 + 0.5;
-        r = mix(205, 238, band);
-        g = mix(182, 214, band);
-        b = mix(132, 168, band);
-      } else if (upperKey === 'MARS') {
-        const terr = fbm3(sx * 3.6, sy * 3.6, sz * 3.6, 71, 3);
-        const polar = Math.abs(sinLat) > 0.87;
-        r = polar ? 242 : mix(154, 218, terr);
-        g = polar ? 236 : mix(68, 118, terr);
-        b = polar ? 232 : mix(46, 76, terr);
-      } else if (upperKey === 'VENUS') {
-        const swirl = fbm3(sx * 2.8, sy * 5.2, sz * 2.8, 83, 3);
-        r = mix(212, 246, swirl);
-        g = mix(164, 212, swirl);
-        b = mix(92, 146, swirl);
-      } else if (upperKey === 'NEPTUNE' || upperKey === 'URANUS') {
-        const band = Math.sin(sinLat * 10.0) * 0.5 + 0.5;
-        const storm = fbm3(sx * 3.4, sy * 3.4, sz * 3.4, 105, 2);
-        if (upperKey === 'NEPTUNE') {
-          r = mix(34, 78, band * 0.6 + storm * 0.4);
-          g = mix(76, 142, band * 0.6 + storm * 0.4);
-          b = mix(196, 248, band * 0.6 + storm * 0.4);
+      } else if (upperKey.includes('MARS')) {
+        // Rusty iron-oxide highlands + dark basaltic plains + polar CO2 ice caps
+        const terrain = fbm3(sx * 3.6, sy * 3.6, sz * 3.6, 61, 4);
+        const basalt = fbm3(sx * 6.8 + 2.0, sy * 6.8, sz * 6.8, 67, 3);
+        if (absLat > 0.89 + (terrain - 0.5) * 0.08) {
+          r = 242;
+          g = 238;
+          b = 234;
         } else {
-          r = mix(118, 174, band * 0.5 + storm * 0.5);
-          g = mix(208, 238, band * 0.5 + storm * 0.5);
-          b = mix(222, 246, band * 0.5 + storm * 0.5);
+          const bMix = Math.max(0, basalt - 0.52) * 1.5;
+          r = mix(mix(145, 224, terrain), 98, Math.min(1, bMix));
+          g = mix(mix(62, 124, terrain), 48, Math.min(1, bMix));
+          b = mix(mix(36, 76, terrain), 34, Math.min(1, bMix));
+        }
+      } else if (upperKey.includes('JUPITER')) {
+        // Dual-frequency turbulent belts & zones + Great Red Spot
+        const turb = fbm3(sx * 4.5, sy * 9.5, sz * 4.5, 73, 4);
+        const yBand = sinLat * 7.5 + (turb - 0.5) * 1.45;
+        const zone = 0.5 + 0.5 * Math.sin(yBand * Math.PI);
+        const belt = Math.max(0, Math.cos(yBand * Math.PI * 0.5 + 0.6)) * 0.38;
+        r = mix(mix(238, 186, zone), 142, belt);
+        g = mix(mix(224, 116, zone), 92, belt);
+        b = mix(mix(198, 72, zone), 64, belt);
+        const dSpot = Math.hypot((lat + 0.36) * 2.7, (lon - 2.1) * 1.15);
+        if (dSpot < 0.34) {
+          const sMix = Math.pow(1 - dSpot / 0.34, 1.15) * 0.88;
+          r = mix(r, 198, sMix);
+          g = mix(g, 76, sMix);
+          b = mix(b, 48, sMix);
+        }
+      } else if (upperKey.includes('SATURN')) {
+        // Golden atmospheric bands + polar hexagon tint
+        const turb = fbm3(sx * 3.2, sy * 8.0, sz * 3.2, 83, 3);
+        const band = 0.5 + 0.5 * Math.sin(sinLat * 16.0 + (turb - 0.5) * 1.2);
+        const t = band * 0.72 + turb * 0.28;
+        r = mix(204, 244, t);
+        g = mix(174, 228, t);
+        b = mix(122, 184, t);
+        if (absLat > 0.78) {
+          const pMix = Math.min(1, (absLat - 0.78) * 3.2);
+          r = mix(r, 162, pMix);
+          g = mix(g, 152, pMix);
+          b = mix(b, 134, pMix);
+        }
+      } else if (upperKey.includes('URANUS')) {
+        const haze = fbm3(sx * 2.5, sy * 6.0, sz * 2.5, 97, 3);
+        const band = 0.5 + 0.5 * Math.sin(sinLat * 8.0 + haze * 0.8);
+        const t = band * 0.5 + haze * 0.5;
+        r = mix(122, 188, t);
+        g = mix(206, 240, t);
+        b = mix(224, 248, t);
+      } else if (upperKey.includes('NEPTUNE')) {
+        const storm = fbm3(sx * 4.0, sy * 8.5, sz * 4.0, 109, 4);
+        const band = 0.5 + 0.5 * Math.sin(sinLat * 13.0 + (storm - 0.5) * 2.0);
+        const t = band * 0.68 + storm * 0.32;
+        r = mix(28, 68, t);
+        g = mix(64, 128, t);
+        b = mix(168, 240, t);
+        // Bright high-altitude methane cirrus streaks
+        if (storm > 0.69 && absLat < 0.65) {
+          const cMix = Math.min(1, (storm - 0.69) * 2.4);
+          r = mix(r, 225, cMix);
+          g = mix(g, 240, cMix);
+          b = mix(b, 255, cMix);
+        }
+        // Great Dark Spot
+        const dDark = Math.hypot((lat + 0.22) * 3.2, (lon - 3.6) * 1.4);
+        if (dDark < 0.32) {
+          const dMix = (1 - dDark / 0.32) * 0.65;
+          r = mix(r, 18, dMix);
+          g = mix(g, 38, dMix);
+          b = mix(b, 112, dMix);
         }
       } else {
-        // Rocky / cratered exoplanet or Mercury
-        const n = fbm3(sx * 4.5, sy * 4.5, sz * 4.5, 19, 3);
-        const mult = 0.65 + n * 0.65;
+        // Detailed cratered/banded exoplanet fallback
+        const n = fbm3(sx * 4.5, sy * 4.5, sz * 4.5, 19, 4);
+        const cr = fbm3(sx * 9.5, sy * 9.5, sz * 9.5, 29, 3);
+        const mult = 0.58 + n * 0.62 + (cr < 0.38 ? -0.14 : 0.06);
         r = clamp255(br * mult);
         g = clamp255(bg * mult);
         b = clamp255(bb * mult);

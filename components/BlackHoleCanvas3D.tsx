@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
 import {
   Camera3DPreset,
@@ -242,6 +242,15 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const onSelectMilkyWayTargetRef = useRef(onSelectMilkyWayTarget);
   const onSelectLandmarkRef = useRef(onSelectExtragalacticLandmark);
   const onEnterGalaxyRef = useRef(onEnterGalaxy);
+  const onSelectObjectRef = useRef(onSelectObject);
+  const onStopTrackingRef = useRef(onStopTracking);
+  const onFpsUpdateRef = useRef(onFpsUpdate);
+  const onQualityUpdateRef = useRef(onQualityUpdate);
+  const onBlackHoleMergerRef = useRef(onBlackHoleMerger);
+  const onStellarCollisionRef = useRef(onStellarCollision);
+  const setObjectsRef = useRef(setObjects);
+  const setViewportRef = useRef(setViewport);
+  const lastSyncedZoomRef = useRef<number>(viewport.zoom);
   const galaxyBundleRef = useRef<Galaxy3DSceneBundle | null>(null);
   const simObjectsRef = useRef<CelestialObject[]>(objects);
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
@@ -320,6 +329,26 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     onEnterGalaxyRef.current = onEnterGalaxy;
   }, [onEnterGalaxy]);
 
+  useEffect(() => {
+    onSelectObjectRef.current = onSelectObject;
+    onStopTrackingRef.current = onStopTracking;
+    onFpsUpdateRef.current = onFpsUpdate;
+    onQualityUpdateRef.current = onQualityUpdate;
+    onBlackHoleMergerRef.current = onBlackHoleMerger;
+    onStellarCollisionRef.current = onStellarCollision;
+    setObjectsRef.current = setObjects;
+    setViewportRef.current = setViewport;
+  }, [
+    onSelectObject,
+    onStopTracking,
+    onFpsUpdate,
+    onQualityUpdate,
+    onBlackHoleMerger,
+    onStellarCollision,
+    setObjects,
+    setViewport,
+  ]);
+
   // Smoothly fly 3D camera when selecting a Milky Way system, nebula, or extragalactic landmark
   useEffect(() => {
     const key = selectedMilkyWaySystemId
@@ -386,15 +415,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     }
   }, [cameraPreset, cameraResetSignal]);
 
-  const syncZoomToViewport = useCallback(
-    (radius: number) => {
-      const approxZoom = Math.max(0.08, Math.min(8, BASE_ZOOM_RADIUS / Math.max(80, radius)));
-      if (Math.abs(approxZoom - viewport.zoom) > 0.02) {
-        setViewport(prev => ({ ...prev, zoom: approxZoom }));
-      }
-    },
-    [setViewport, viewport.zoom]
-  );
+  const syncZoomToViewportRef = useRef((radius: number) => {
+    const approxZoom = Math.max(0.08, Math.min(8, BASE_ZOOM_RADIUS / Math.max(80, radius)));
+    if (Math.abs(approxZoom - lastSyncedZoomRef.current) > 0.02) {
+      lastSyncedZoomRef.current = approxZoom;
+      setViewportRef.current(prev => ({ ...prev, zoom: approxZoom }));
+    }
+  });
 
   useEffect(() => {
     const container = containerRef.current;
@@ -812,7 +839,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const dxMid = curMidX - prevPinchMidX;
         const dyMid = curMidY - prevPinchMidY;
         if (Math.hypot(dxMid, dyMid) > 0.5) {
-          if (isTrackingRef.current) onStopTracking();
+          if (isTrackingRef.current) onStopTrackingRef.current();
           const panScale = camTarget.radius * 0.0014;
           const right = new THREE.Vector3();
           const up = new THREE.Vector3();
@@ -880,7 +907,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
 
       const camTarget = camTargetStateRef.current;
       if (dragButton === 2 || e.shiftKey) {
-        if (isTrackingRef.current) onStopTracking();
+        if (isTrackingRef.current) onStopTrackingRef.current();
         const panScale = camTarget.radius * 0.0014;
         const right = new THREE.Vector3();
         const up = new THREE.Vector3();
@@ -953,7 +980,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const groups = Array.from(bodyRecords.values()).map(r => r.group);
         const hits = raycaster.intersectObjects(groups, true);
         if (hits.length > 0) {
-          onSelectObject(findBodyIdFromObject(hits[0].object));
+          onSelectObjectRef.current(findBodyIdFromObject(hits[0].object));
         } else {
           // Check clickable 3D deep-sky galaxies (Milky Way, Andromeda, LMC, M33, M51, Sombrero)
           const galHits = raycaster.intersectObjects(deepSkyGalaxies3D.pickables, false);
@@ -964,7 +991,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
               return;
             }
           }
-          onSelectObject(null);
+          onSelectObjectRef.current(null);
         }
       }
     };
@@ -1041,11 +1068,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
           });
           simObjectsRef.current = result.objects;
           ejectaParticlesRef.current = result.ejectaParticles;
-          if (result.centralMergers.length > 0 && onBlackHoleMerger) {
-            result.centralMergers.forEach(m => onBlackHoleMerger(m.addedMass, m.name));
+          if (result.centralMergers.length > 0 && onBlackHoleMergerRef.current) {
+            result.centralMergers.forEach(m => onBlackHoleMergerRef.current?.(m.addedMass, m.name));
           }
-          if (result.stellarCollisionNotices.length > 0 && onStellarCollision) {
-            result.stellarCollisionNotices.forEach(ev => onStellarCollision(ev));
+          if (result.stellarCollisionNotices.length > 0 && onStellarCollisionRef.current) {
+            result.stellarCollisionNotices.forEach(ev => onStellarCollisionRef.current?.(ev));
           }
         }
         accumulator -= FIXED_STEP;
@@ -1450,7 +1477,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const measuredFps = Math.round((fpsCounter * 1000) / (nowMs - lastFpsMs));
         fpsCounter = 0;
         lastFpsMs = nowMs;
-        if (onFpsUpdate) onFpsUpdate(measuredFps);
+        if (onFpsUpdateRef.current) onFpsUpdateRef.current(measuredFps);
 
         const nextQ: 'high' | 'balanced' | 'performance' =
           cfg.qualityTier !== 'auto'
@@ -1462,16 +1489,18 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
                 : 'performance';
         if (nextQ !== resolvedQuality) {
           resolvedQuality = nextQ;
-          if (onQualityUpdate) onQualityUpdate(nextQ);
+          if (onQualityUpdateRef.current) onQualityUpdateRef.current(nextQ);
           handleResize();
         }
       }
 
-      // 10 Hz HUD telemetry sync
+      // 10 Hz HUD telemetry sync (skip sandbox object clones when paused or in galaxy mode)
       if (nowMs - lastHudSyncMs >= 100) {
         lastHudSyncMs = nowMs;
-        setObjects([...simObjectsRef.current]);
-        syncZoomToViewport(cur.radius);
+        if (!inGalaxyMode && !cfg.isPaused) {
+          setObjectsRef.current([...simObjectsRef.current]);
+        }
+        syncZoomToViewportRef.current(cur.radius);
       }
     };
 
@@ -1534,16 +1563,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       disposeShared3DResources(sharedRes);
       renderer.dispose();
     };
-  }, [
-    onBlackHoleMerger,
-    onFpsUpdate,
-    onQualityUpdate,
-    onSelectObject,
-    onStellarCollision,
-    onStopTracking,
-    setObjects,
-    syncZoomToViewport,
-  ]);
+  }, []);
 
   const rs = getSchwarzschildRadius(config.blackHoleMass);
   const ps = getPhotonSphereRadius(rs);
