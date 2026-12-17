@@ -41,6 +41,7 @@ import {
 import {
   Galaxy3DSceneBundle,
   applyNebulaSpectralMode3D,
+  buildDeepSkyGalaxies3D,
   buildGalaxy3DScene,
   resolveLandmarkFromUserData,
   resolveMilkyWayHitFromUserData,
@@ -76,6 +77,7 @@ interface BlackHoleCanvas3DProps {
   selectedLandmarkId?: string | null;
   onSelectMilkyWayTarget?: (hit: MilkyWayHitResult | null) => void;
   onSelectExtragalacticLandmark?: (landmark: ExtragalacticLandmark | null) => void;
+  onEnterGalaxy?: (galaxyId: ScientificGalaxyId) => void;
 }
 
 interface SphericalCameraState {
@@ -225,6 +227,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   selectedLandmarkId = null,
   onSelectMilkyWayTarget,
   onSelectExtragalacticLandmark,
+  onEnterGalaxy,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -238,6 +241,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const nebulaSpectralModeRef = useRef<NebulaSpectralMode>(nebulaSpectralMode);
   const onSelectMilkyWayTargetRef = useRef(onSelectMilkyWayTarget);
   const onSelectLandmarkRef = useRef(onSelectExtragalacticLandmark);
+  const onEnterGalaxyRef = useRef(onEnterGalaxy);
   const galaxyBundleRef = useRef<Galaxy3DSceneBundle | null>(null);
   const simObjectsRef = useRef<CelestialObject[]>(objects);
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
@@ -293,6 +297,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   useEffect(() => {
     onSelectLandmarkRef.current = onSelectExtragalacticLandmark;
   }, [onSelectExtragalacticLandmark]);
+
+  useEffect(() => {
+    onEnterGalaxyRef.current = onEnterGalaxy;
+  }, [onEnterGalaxy]);
 
   // Smoothly fly 3D camera when selecting a Milky Way system, nebula, or extragalactic landmark
   useEffect(() => {
@@ -396,7 +404,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       48,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       1,
-      40000
+      65000
     );
 
     // Scientific lighting for lit 3D planets & rings
@@ -636,7 +644,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     >();
     const velocityArrows = new Map<string, THREE.ArrowHelper>();
 
-    // 7. Dynamic 3D Volumetric Galaxy & Nebula Container (built on demand when activeGalaxyId != null)
+    // 7. 3D Deep-Sky Background Galaxies (visible when zooming out in 3D, clickable to enter)
+    const deepSkyGalaxies3D = buildDeepSkyGalaxies3D();
+    scene.add(deepSkyGalaxies3D.group);
+
+    // 8. Dynamic 3D Volumetric Galaxy & Nebula Container (built on demand when activeGalaxyId != null)
     const galaxyRootGroup = new THREE.Group();
     scene.add(galaxyRootGroup);
     let mountedGalaxyId: ScientificGalaxyId | null = null;
@@ -745,7 +757,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
 
         if (prevPinchDist > 0) {
           const zoomRatio = prevPinchDist / curDist;
-          camTarget.radius = Math.max(95, Math.min(4800, camTarget.radius * zoomRatio));
+          camTarget.radius = Math.max(95, Math.min(14500, camTarget.radius * zoomRatio));
         }
 
         const dxMid = curMidX - prevPinchMidX;
@@ -894,6 +906,15 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         if (hits.length > 0) {
           onSelectObject(findBodyIdFromObject(hits[0].object));
         } else {
+          // Check clickable 3D deep-sky galaxies (Milky Way, Andromeda, LMC, M33, M51, Sombrero)
+          const galHits = raycaster.intersectObjects(deepSkyGalaxies3D.pickables, false);
+          if (galHits.length > 0) {
+            const enterId = galHits[0].object.userData?.enterGalaxyId as ScientificGalaxyId | undefined;
+            if (enterId && onEnterGalaxyRef.current) {
+              onEnterGalaxyRef.current(enterId);
+              return;
+            }
+          }
           onSelectObject(null);
         }
       }
@@ -902,8 +923,8 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const camTarget = camTargetStateRef.current;
-      const factor = Math.exp(e.deltaY * 0.0011);
-      camTarget.radius = Math.max(95, Math.min(4800, camTarget.radius * factor));
+      const factor = Math.exp(e.deltaY * 0.0012);
+      camTarget.radius = Math.max(95, Math.min(14500, camTarget.radius * factor));
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -1000,6 +1021,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       ensureGalaxyMounted(cfg.activeGalaxyId);
 
       const isWireframe = cfg.renderMode === 'wireframe';
+      deepSkyGalaxies3D.group.visible = !inGalaxyMode;
       funnelLines.visible = !inGalaxyMode && cfg.showGrid;
       refRingsGroup.visible = !inGalaxyMode && cfg.showReferenceRings;
       photonShellMesh.visible = !inGalaxyMode && (cfg.showReferenceRings || isWireframe);
@@ -1442,6 +1464,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         galaxyBundleRef.current.dispose();
         galaxyBundleRef.current = null;
       }
+      deepSkyGalaxies3D.dispose();
       disposeShared3DResources(sharedRes);
       renderer.dispose();
     };

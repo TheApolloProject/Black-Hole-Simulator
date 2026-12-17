@@ -868,6 +868,7 @@ const App: React.FC = () => {
               selectedLandmarkId={selectedLandmark?.id ?? null}
               onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
               onSelectExtragalacticLandmark={setSelectedLandmark}
+              onEnterGalaxy={handleEnterGalaxy}
             />
           </Suspense>
         ) : (
