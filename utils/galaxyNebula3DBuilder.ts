@@ -45,6 +45,7 @@ export interface Galaxy3DSceneBundle {
   nebulaEntries: Galaxy3DNebulaEntry[];
   planetOrbits: Galaxy3DPlanetOrbit[];
   starSpinMeshes: THREE.Mesh[];
+  beaconHalos: THREE.Sprite[];
   focusPoints: Map<string, { pos: THREE.Vector3; recommendedRadius: number }>;
   dispose: () => void;
 }
@@ -255,6 +256,7 @@ export function buildGalaxy3DScene(
   const nebulaEntries: Galaxy3DNebulaEntry[] = [];
   const planetOrbits: Galaxy3DPlanetOrbit[] = [];
   const starSpinMeshes: THREE.Mesh[] = [];
+  const beaconHalos: THREE.Sprite[] = [];
   const focusPoints = new Map<string, { pos: THREE.Vector3; recommendedRadius: number }>();
 
   // 1. 3D Volumetric Galaxy Star Cloud (5,400 stars with 3D bulge, bar, spiral arms & disk warp)
@@ -385,13 +387,22 @@ export function buildGalaxy3DScene(
   group.add(coreSprite);
 
   // 2. Milky Way Mapped Star Systems, Confirmed 3D Exoplanets & 3D Volumetric Nebulae
+  // Uses true 2D-matched planetary scale (SYSTEM_SCALE = 2.0 -> Solar System radius ~2.92u
+  // vs ~40.5u to Proxima Centauri) so neighboring stars NEVER intrude into planetary orbits.
   if (galaxyId === 'milky_way') {
-    for (const sys of MAPPED_MILKY_WAY_SYSTEMS) {
-      const sysPos = new THREE.Vector3(sys.pos.x, 8, sys.pos.y);
-      const starR = Math.max(1.8, Math.min(3.5, 2.2 * Math.cbrt(Math.max(0.1, sys.massSolar))));
+    const SYSTEM_SCALE = 2.0;
+    MAPPED_MILKY_WAY_SYSTEMS.forEach((sys, sysIdx) => {
+      // Realistic 3D galactic disk thickness offset (Sol sits on galactic plane y = 0)
+      const galacticY = sys.id === 'mw-sol' ? 0 : (((sysIdx * 37) % 29) - 14) * 1.1;
+      const sysPos = new THREE.Vector3(sys.pos.x, galacticY, sys.pos.y);
+      const starR = Math.max(0.14, Math.min(0.28, 0.19 * Math.cbrt(Math.max(0.1, sys.massSolar))));
+      const maxOrbitR =
+        sys.planets.length > 0
+          ? Math.max(...sys.planets.map(p => p.visualOrbitR * SYSTEM_SCALE))
+          : 0.6;
       focusPoints.set(`sys:${sys.id}`, {
         pos: sysPos.clone(),
-        recommendedRadius: sys.planets.length > 0 ? 36 : 24,
+        recommendedRadius: sys.planets.length > 0 ? Math.max(2.6, maxOrbitR * 1.95) : 2.2,
       });
 
       const sysGroup = new THREE.Group();
@@ -414,33 +425,58 @@ export function buildGalaxy3DScene(
       pickables.push(starMesh);
       starSpinMeshes.push(starMesh);
 
-      // Balanced Luminous Corona Halo Sprite (sized proportionally to the star)
-      const halo = new THREE.Sprite(
+      // Local stellar corona scaled tightly to the physical star radius
+      const corona = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: sharedRes.glowTexture,
           color: new THREE.Color(sys.starColor || '#fde68a'),
           transparent: true,
-          opacity: 0.68,
+          opacity: 0.72,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      const coronaSize = starR * 4.4;
-      halo.scale.set(coronaSize, coronaSize, 1);
-      sysGroup.add(halo);
+      const coronaSize = starR * 4.5;
+      corona.scale.set(coronaSize, coronaSize, 1);
+      sysGroup.add(corona);
+
+      // Distant galactic-scale beacon halo (fades out automatically when zoomed into a system)
+      const beaconHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: sharedRes.glowTexture,
+          color: new THREE.Color(sys.starColor || '#fde68a'),
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      beaconHalo.scale.set(14, 14, 1);
+      sysGroup.add(beaconHalo);
+      beaconHalos.push(beaconHalo);
+
+      // Invisible pick sphere for easy clicking from galactic overview scale
+      const pickStar = new THREE.Mesh(
+        sharedRes.sphereGeom,
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      pickStar.scale.setScalar(2.6);
+      pickStar.userData = { mwSystemId: sys.id };
+      sysGroup.add(pickStar);
+      pickables.push(pickStar);
 
       // Orbiting 3D Confirmed Exoplanets with realistic procedural textures, rings & atmospheres
       sys.planets.forEach((pl: MappedExoplanet) => {
-        const orbitR = starR + 3.4 + pl.visualOrbitR * 16.5;
+        const orbitR = pl.visualOrbitR * SYSTEM_SCALE;
         const ring = createOrbitRing3D(
           orbitR,
           pl.habitableZone ? 0x34d399 : 0x38bdf8,
-          pl.habitableZone ? 0.52 : 0.24
+          pl.habitableZone ? 0.55 : 0.26
         );
         sysGroup.add(ring);
 
         const planetNode = new THREE.Group();
-        const planetR = Math.max(0.72, Math.min(2.25, pl.visualRadius * 42));
+        const planetR = Math.max(0.052, Math.min(0.155, pl.visualRadius * 3.1));
         planetNode.scale.setScalar(planetR);
 
         const preset = (pl.presetKey || pl.name || 'PLANET').toUpperCase();
@@ -454,10 +490,10 @@ export function buildGalaxy3DScene(
           sharedRes.sphereGeom,
           new THREE.MeshStandardMaterial({
             map: pTex,
-            roughness: 0.68,
+            roughness: 0.65,
             metalness: 0.06,
             emissive: new THREE.Color(pl.color || '#60a5fa'),
-            emissiveIntensity: 0.14,
+            emissiveIntensity: 0.16,
           })
         );
         pMesh.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
@@ -496,7 +532,7 @@ export function buildGalaxy3DScene(
             new THREE.MeshBasicMaterial({
               color: atmoColor,
               transparent: true,
-              opacity: 0.22,
+              opacity: 0.24,
               side: THREE.BackSide,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
@@ -513,13 +549,13 @@ export function buildGalaxy3DScene(
           spinMesh: pMesh,
           center: new THREE.Vector3(0, 0, 0),
           orbitR,
-          speed: 0.42 / Math.sqrt(Math.max(0.25, orbitR / 8)),
+          speed: 0.36 / Math.sqrt(Math.max(0.18, orbitR)),
           phase: pl.initialPhase,
         });
       });
 
       group.add(sysGroup);
-    }
+    });
 
     // 3D Volumetric Mapped Nebulae (Pillars of Creation, Orion M42, Carina, Crab, etc.)
     for (const neb of MAPPED_MILKY_WAY_NEBULAE) {
@@ -597,6 +633,7 @@ export function buildGalaxy3DScene(
     nebulaEntries,
     planetOrbits,
     starSpinMeshes,
+    beaconHalos,
     focusPoints,
     dispose,
   };

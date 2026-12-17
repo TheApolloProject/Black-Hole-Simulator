@@ -472,7 +472,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     diskKeyLight.position.set(0, 24, 0);
     scene.add(diskKeyLight);
     // Local stellar light that tracks the focused Milky Way system so planets have sunlit day/night sides
-    const galaxyStarLight = new THREE.PointLight(0xfff4d6, 3.2, 180, 1.15);
+    const galaxyStarLight = new THREE.PointLight(0xfff4d6, 3.6, 28, 1.05);
     galaxyStarLight.visible = false;
     scene.add(galaxyStarLight);
     const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
@@ -831,7 +831,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const camTarget = camTargetStateRef.current;
 
         if (prevPinchDist > 0) {
-          const minR = configRef.current.activeGalaxyId !== null ? 8 : 95;
+          const minR = configRef.current.activeGalaxyId !== null ? 0.35 : 95;
           const zoomRatio = prevPinchDist / curDist;
           camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * zoomRatio));
         }
@@ -999,7 +999,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const camTarget = camTargetStateRef.current;
-      const minR = configRef.current.activeGalaxyId !== null ? 8 : 95;
+      const minR = configRef.current.activeGalaxyId !== null ? 0.35 : 95;
       const factor = Math.exp(e.deltaY * 0.0012);
       camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * factor));
     };
@@ -1132,9 +1132,22 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
             starMesh.rotation.y += spinDt * 0.18;
           }
         }
-        // Position local sunlight at the focused/nearest star system so planets show realistic day/night sides
+        // Fade distant galactic beacon halos cleanly when zooming into planetary scale
+        const beaconAlpha = Math.max(0, Math.min(0.85, (camCurrentStateRef.current.radius - 16) / 60));
+        for (const bhSprite of bundle.beaconHalos) {
+          bhSprite.visible = beaconAlpha > 0.02;
+          bhSprite.material.opacity = beaconAlpha;
+        }
+        // Position local sunlight at the focused host star so planets show realistic day/night sides
         galaxyStarLight.position.copy(camCurrentStateRef.current.target);
-        galaxyStarLight.position.y += 2;
+        galaxyStarLight.position.y += 0.15;
+      }
+
+      // Dynamic camera near-plane so close-up 3D planets never clip while keeping deep-sky depth precision
+      const desiredNear = inGalaxyMode && camCurrentStateRef.current.radius < 35 ? 0.04 : 1.0;
+      if (Math.abs(camera.near - desiredNear) > 0.01) {
+        camera.near = desiredNear;
+        camera.updateProjectionMatrix();
       }
 
       // Inclined Launch Plane visual reticle when in launch mode
@@ -1583,7 +1596,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       <div
         className={`absolute left-2 sm:left-3 z-20 sm:z-30 flex flex-col gap-1.5 pointer-events-auto max-w-[calc(100vw-1rem)] ${
           config.activeGalaxyId !== null
-            ? 'bottom-32 sm:bottom-36'
+            ? 'bottom-44 sm:bottom-44'
             : 'bottom-16 sm:bottom-24'
         }`}
       >
