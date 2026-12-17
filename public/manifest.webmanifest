@@ -1,0 +1,18 @@
+{
+  "name": "Event Horizon — Relativistic Observatory",
+  "short_name": "Event Horizon",
+  "description": "Scientific 2D & 3D relativistic black hole simulator, Milky Way & extragalactic observatory, mapped nebulae, and 360° planetary sky views.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#03050a",
+  "theme_color": "#03050a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -90,20 +90,20 @@ const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
     <header className="absolute top-3 left-3 right-3 z-30 pointer-events-none flex flex-col gap-2">
       <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 bg-slate-950/85 backdrop-blur-xl border border-slate-800/90 rounded-xl px-3.5 py-2 shadow-2xl">
         {/* Observatory Brand + Live Core Telemetry */}
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2 pr-3 border-r border-slate-800">
-            <div className="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#f59e0b]" />
-            <div>
-              <div className="text-xs font-bold tracking-wider uppercase text-slate-100 leading-none">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-4 min-w-0">
+          <div className="flex items-center gap-2 pr-2 sm:pr-3 sm:border-r border-slate-800 min-w-0">
+            <div className="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#f59e0b] shrink-0" />
+            <div className="min-w-0">
+              <div className="text-[11px] sm:text-xs font-bold tracking-wider uppercase text-slate-100 leading-none truncate max-w-[115px] sm:max-w-none">
                 {centralBlackHoleName}
               </div>
-              <div className="text-[10px] font-mono text-slate-400 leading-tight">
+              <div className="hidden sm:block text-[10px] font-mono text-slate-400 leading-tight">
                 RELATIVISTIC OBSERVATORY
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono tabular-nums">
+          <div className="hidden md:flex flex-wrap items-center gap-4 text-[11px] font-mono tabular-nums">
             <div title="Black hole mass in solar masses (M☉)">
               <span className="text-slate-500 mr-1">MASS</span>
               <span className="text-cyan-300 font-semibold">
@@ -212,7 +212,7 @@ const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
 
           <button
             onClick={() => setShowLegend(prev => !prev)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border transition ${
+            className={`hidden sm:flex px-2.5 py-1 rounded-lg text-[11px] font-medium items-center gap-1.5 border transition ${
               showLegend
                 ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
                 : 'bg-slate-900 border-slate-700/80 text-slate-300 hover:text-white'
@@ -223,7 +223,7 @@ const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
           </button>
 
           <div
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px] font-mono tabular-nums"
+            className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px] font-mono tabular-nums"
             title={`Live rendering frame rate · Quality tier: ${resolvedQuality.toUpperCase()} (${config.qualityTier === 'auto' ? 'Auto' : 'Manual'})`}
           >
             <Activity size={11} className={fpsColor} />

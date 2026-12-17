@@ -2029,6 +2029,197 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
     isPanning.current = false;
   };
 
+  const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (!canvasRef.current) return;
+    if (e.touches.length === 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      isPanning.current = false;
+      dragLaunchRef.current = null;
+      setDragLaunch(null);
+      pinchStateRef.current = {
+        dist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+        midX: (t0.clientX + t1.clientX) * 0.5,
+        midY: (t0.clientY + t1.clientY) * 0.5,
+      };
+      return;
+    }
+    if (e.touches.length === 1) {
+      pinchStateRef.current = null;
+      const t = e.touches[0];
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = t.clientX - rect.left;
+      const my = t.clientY - rect.top;
+      pointerDownPos.current = { x: mx, y: my };
+      didDrag.current = false;
+
+      if (config.activeGalaxyId === null && config.interactionMode === 'launch') {
+        const startWorld = screenToWorld(mx, my);
+        const vel = { x: 0, y: 0 };
+        const state: DragLaunchState = {
+          startWorld,
+          currentWorld: startWorld,
+          velocity: vel,
+          prediction: predictTrajectory(startWorld, vel, config.blackHoleMass, config.enableTimeDilation),
+        };
+        dragLaunchRef.current = state;
+        setDragLaunch(state);
+        return;
+      }
+
+      isPanning.current = true;
+      lastMousePos.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!canvasRef.current || !containerRef.current) return;
+    if (e.touches.length === 2 && pinchStateRef.current) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const curDist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const curMidX = (t0.clientX + t1.clientX) * 0.5;
+      const curMidY = (t0.clientY + t1.clientY) * 0.5;
+      const prev = pinchStateRef.current;
+
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = curMidX - rect.left;
+      const my = curMidY - rect.top;
+      const worldBefore = screenToWorld(mx, my);
+
+      const scaleRatio = curDist / Math.max(10, prev.dist);
+      const maxZ = config.activeGalaxyId !== null ? 1600 : MAX_ZOOM;
+      const minZ = config.activeGalaxyId !== null ? 0.14 : MIN_ZOOM;
+      const nextZoom = Math.max(minZ, Math.min(maxZ, viewport.zoom * scaleRatio));
+
+      if (isTrackingSelected) onStopTracking();
+
+      const cx = containerRef.current.clientWidth / 2;
+      const cy = containerRef.current.clientHeight / 2;
+      const dxMid = curMidX - prev.midX;
+      const dyMid = curMidY - prev.midY;
+      const dx = (mx - cx + dxMid) / nextZoom;
+      const dy = (my - cy + dyMid) / nextZoom;
+      const cos = Math.cos(-viewport.rotation);
+      const sin = Math.sin(-viewport.rotation);
+      const rx = dx * cos - dy * sin;
+      const ry = dx * sin + dy * cos;
+
+      setViewport(vp => ({
+        ...vp,
+        zoom: nextZoom,
+        offset: { x: rx - worldBefore.x, y: ry - worldBefore.y },
+      }));
+
+      pinchStateRef.current = { dist: curDist, midX: curMidX, midY: curMidY };
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = t.clientX - rect.left;
+      const my = t.clientY - rect.top;
+      if (Math.hypot(mx - pointerDownPos.current.x, my - pointerDownPos.current.y) > 8) {
+        didDrag.current = true;
+      }
+
+      if (dragLaunchRef.current) {
+        const currentWorld = screenToWorld(mx, my);
+        const startWorld = dragLaunchRef.current.startWorld;
+        const velocity = {
+          x: (currentWorld.x - startWorld.x) * LAUNCH_VELOCITY_SCALE,
+          y: (currentWorld.y - startWorld.y) * LAUNCH_VELOCITY_SCALE,
+        };
+        const prediction = predictTrajectory(
+          startWorld,
+          velocity,
+          config.blackHoleMass,
+          config.enableTimeDilation
+        );
+        const nextState: DragLaunchState = { startWorld, currentWorld, velocity, prediction };
+        dragLaunchRef.current = nextState;
+        setDragLaunch(nextState);
+        return;
+      }
+
+      if (isPanning.current) {
+        if (didDrag.current && isTrackingSelected) {
+          onStopTracking();
+        }
+        const cos = Math.cos(viewport.rotation);
+        const sin = Math.sin(viewport.rotation);
+        const dx = t.clientX - lastMousePos.current.x;
+        const dy = t.clientY - lastMousePos.current.y;
+        const dWorldX = (dx * cos + dy * sin) / viewport.zoom;
+        const dWorldY = (-dx * sin + dy * cos) / viewport.zoom;
+        setViewport(vp => ({
+          ...vp,
+          offset: { x: vp.offset.x + dWorldX, y: vp.offset.y + dWorldY },
+        }));
+        lastMousePos.current = { x: t.clientX, y: t.clientY };
+      }
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length < 2) {
+      pinchStateRef.current = null;
+    }
+    if (e.touches.length > 0) return;
+
+    if (dragLaunchRef.current) {
+      const { startWorld, velocity } = dragLaunchRef.current;
+      if (didDrag.current) {
+        onLaunchBody(startWorld, velocity);
+      }
+      dragLaunchRef.current = null;
+      setDragLaunch(null);
+      isPanning.current = false;
+      return;
+    }
+
+    if (isPanning.current && !didDrag.current && canvasRef.current && containerRef.current && e.changedTouches.length > 0) {
+      const t = e.changedTouches[0];
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = t.clientX - rect.left;
+      const my = t.clientY - rect.top;
+      if (config.activeGalaxyId !== null) {
+        const cw = containerRef.current.clientWidth;
+        const ch = containerRef.current.clientHeight;
+        const cos = Math.cos(viewport.rotation);
+        const sin = Math.sin(viewport.rotation);
+        const toScreenClick = (v: Vector2) => {
+          const rx = v.x + viewport.offset.x;
+          const ry = v.y + viewport.offset.y;
+          return {
+            x: cw / 2 + (rx * cos - ry * sin) * viewport.zoom,
+            y: ch / 2 + (rx * sin + ry * cos) * viewport.zoom,
+          };
+        };
+        if (config.activeGalaxyId === 'milky_way') {
+          const hit = hitTestMilkyWay(mx, my, viewport.zoom, milkyWayTimeRef.current, toScreenClick);
+          onSelectMilkyWayTarget?.(hit);
+        } else {
+          const lm = hitTestExtragalacticGalaxy(
+            config.activeGalaxyId,
+            mx,
+            my,
+            viewport.zoom,
+            toScreenClick
+          );
+          onSelectExtragalacticLandmark?.(lm);
+        }
+      } else {
+        const clickedId = findBodyAtScreenPos(mx, my);
+        onSelectObject(clickedId);
+      }
+    }
+    isPanning.current = false;
+  };
+
   const handleMouseLeave = () => {
     isPanning.current = false;
     dragLaunchRef.current = null;
@@ -2285,6 +2476,10 @@ const BlackHoleCanvas: React.FC<BlackHoleCanvasProps> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseLeave}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
         className="block touch-none"

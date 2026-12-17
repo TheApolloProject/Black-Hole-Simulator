@@ -94,8 +94,12 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <div 
-      className={`absolute top-16 right-3 bottom-24 bg-slate-950/90 backdrop-blur-xl border border-slate-700/80 rounded-xl shadow-2xl transition-all duration-300 ease-in-out z-30 ${isExpanded ? 'w-80 translate-x-0 opacity-100 pointer-events-auto' : 'w-80 translate-x-[115%] opacity-0 pointer-events-none'}`}
+    <div
+      className={`fixed md:absolute inset-x-2 bottom-2 h-[72dvh] md:inset-x-auto md:top-16 md:right-3 md:bottom-24 md:h-auto md:w-80 bg-slate-950/94 backdrop-blur-xl border border-slate-700/80 rounded-2xl md:rounded-xl shadow-2xl transition-all duration-300 ease-in-out z-40 md:z-30 ${
+        isExpanded
+          ? 'translate-y-0 md:translate-x-0 opacity-100 pointer-events-auto'
+          : 'translate-y-[115%] md:translate-y-0 md:translate-x-[115%] opacity-0 pointer-events-none'
+      }`}
     >
       {isExpanded && (
         <div className="flex flex-col h-full overflow-hidden">

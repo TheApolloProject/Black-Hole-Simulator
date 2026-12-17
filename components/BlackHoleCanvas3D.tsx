@@ -377,6 +377,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     glCanvas.style.display = 'block';
     glCanvas.style.width = '100%';
     glCanvas.style.height = '100%';
+    glCanvas.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(glCanvas);
 
@@ -413,8 +414,14 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     // 1. Fullscreen GLSL Relativistic Schwarzschild Black Hole Raymarcher
     const initialRs = getSchwarzschildRadius(configRef.current.blackHoleMass);
     let lastBuiltRs = initialRs;
+    const isMobileGpu =
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
     let resolvedQuality: 'high' | 'balanced' | 'performance' =
-      configRef.current.qualityTier === 'auto' ? 'high' : configRef.current.qualityTier;
+      configRef.current.qualityTier === 'auto'
+        ? isMobileGpu
+          ? 'balanced'
+          : 'high'
+        : configRef.current.qualityTier;
 
     const raymarchUniforms = createBlackHoleRaymarchUniforms(
       initialRs,
@@ -649,7 +656,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       }
     };
 
-    // Pointer interaction (Orbit / Pan / Zoom / Click-to-Select / 3D Inclined Drag-to-Launch)
+    // Pointer interaction (Orbit / Pan / Zoom / Multi-Touch Pinch / Click-to-Select / 3D Launch)
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let prevPinchDist = 0;
+    let prevPinchMidX = 0;
+    let prevPinchMidY = 0;
     let isDragging = false;
     let isLaunching3D = false;
     let dragButton = 0;
@@ -680,6 +691,23 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      glCanvas.setPointerCapture(e.pointerId);
+
+      // Two-finger pinch-to-zoom & pan on mobile/tablet
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        prevPinchDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        prevPinchMidX = (pts[0].x + pts[1].x) * 0.5;
+        prevPinchMidY = (pts[0].y + pts[1].y) * 0.5;
+        isDragging = false;
+        isLaunching3D = false;
+        launchArrow.visible = false;
+        launchPredLine.visible = false;
+        movedDistance = 999;
+        return;
+      }
+
       isDragging = true;
       dragButton = e.button;
       pointerDownX = e.clientX;
@@ -687,7 +715,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       lastX = e.clientX;
       lastY = e.clientY;
       movedDistance = 0;
-      glCanvas.setPointerCapture(e.pointerId);
 
       // Left-drag in Launch mode starts 3D inclined slingshot launch (only in Black Hole sandbox)
       if (
@@ -704,6 +731,41 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Two-finger pinch zoom + simultaneous two-finger pan
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const curDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const curMidX = (pts[0].x + pts[1].x) * 0.5;
+        const curMidY = (pts[0].y + pts[1].y) * 0.5;
+        const camTarget = camTargetStateRef.current;
+
+        if (prevPinchDist > 0) {
+          const zoomRatio = prevPinchDist / curDist;
+          camTarget.radius = Math.max(95, Math.min(4800, camTarget.radius * zoomRatio));
+        }
+
+        const dxMid = curMidX - prevPinchMidX;
+        const dyMid = curMidY - prevPinchMidY;
+        if (Math.hypot(dxMid, dyMid) > 0.5) {
+          if (isTrackingRef.current) onStopTracking();
+          const panScale = camTarget.radius * 0.0014;
+          const right = new THREE.Vector3();
+          const up = new THREE.Vector3();
+          camera.matrix.extractBasis(right, up, new THREE.Vector3());
+          camTarget.target.addScaledVector(right, -dxMid * panScale);
+          camTarget.target.addScaledVector(up, dyMid * panScale);
+        }
+
+        prevPinchDist = curDist;
+        prevPinchMidX = curMidX;
+        prevPinchMidY = curMidY;
+        return;
+      }
+
       if (!isDragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
@@ -771,13 +833,17 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (!isDragging) return;
-      isDragging = false;
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) {
+        prevPinchDist = 0;
+      }
       try {
         glCanvas.releasePointerCapture(e.pointerId);
       } catch {
         // Ignore if capture was already released
       }
+      if (!isDragging) return;
+      isDragging = false;
 
       if (isLaunching3D) {
         isLaunching3D = false;
@@ -845,6 +911,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     glCanvas.addEventListener('pointerdown', onPointerDown);
     glCanvas.addEventListener('pointermove', onPointerMove);
     glCanvas.addEventListener('pointerup', onPointerUp);
+    glCanvas.addEventListener('pointercancel', onPointerUp);
     glCanvas.addEventListener('wheel', onWheel, { passive: false });
     glCanvas.addEventListener('contextmenu', onContextMenu);
 
@@ -1328,6 +1395,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       glCanvas.removeEventListener('pointerdown', onPointerDown);
       glCanvas.removeEventListener('pointermove', onPointerMove);
       glCanvas.removeEventListener('pointerup', onPointerUp);
+      glCanvas.removeEventListener('pointercancel', onPointerUp);
       glCanvas.removeEventListener('wheel', onWheel);
       glCanvas.removeEventListener('contextmenu', onContextMenu);
       glCanvas.removeEventListener('webglcontextlost', handleContextLost);
@@ -1403,7 +1471,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       />
 
       {/* 3D Camera Angle Presets & Inclined 3D Launch Controls */}
-      <div className="absolute left-3 bottom-24 z-30 flex flex-col gap-1.5 pointer-events-auto">
+      <div className="absolute left-2 sm:left-3 bottom-16 sm:bottom-24 z-20 sm:z-30 flex flex-col gap-1.5 pointer-events-auto max-w-[calc(100vw-1rem)]">
         {isLaunchMode && (
           <div className="bg-cyan-950/88 backdrop-blur-xl border border-cyan-500/50 rounded-xl px-3 py-2 shadow-2xl flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3 text-[10px] font-mono">
@@ -1477,8 +1545,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
               </button>
             ))}
           </div>
-          <div className="text-[9px] font-mono text-slate-400">
+          <div className="hidden sm:block text-[9px] font-mono text-slate-400">
             Drag: Orbit · Shift/Right-Drag: Pan · Scroll: Zoom · Click: Inspect Body
+          </div>
+          <div className="sm:hidden text-[9px] font-mono text-slate-400">
+            1-Finger: Orbit · Pinch: Zoom · 2-Finger: Pan · Tap: Inspect
           </div>
         </div>
       </div>
