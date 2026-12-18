@@ -232,11 +232,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [launchInclinationDeg, setLaunchInclinationDeg] = useState<number>(25);
+  const [dragMode3D, setDragMode3D] = useState<'orbit' | 'pan'>('orbit');
 
   const configRef = useRef(config);
   const selectedIdRef = useRef(selectedObjectId);
   const isTrackingRef = useRef(isTrackingSelected);
   const launchInclinationRef = useRef<number>(launchInclinationDeg);
+  const dragMode3DRef = useRef<'orbit' | 'pan'>(dragMode3D);
   const onLaunchBodyRef = useRef(onLaunchBody);
   const nebulaSpectralModeRef = useRef<NebulaSpectralMode>(nebulaSpectralMode);
   const onSelectMilkyWayTargetRef = useRef(onSelectMilkyWayTarget);
@@ -297,6 +299,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   useEffect(() => {
     selectedIdRef.current = selectedObjectId;
   }, [selectedObjectId]);
+
+  useEffect(() => {
+    dragMode3DRef.current = dragMode3D;
+  }, [dragMode3D]);
 
   useEffect(() => {
     isTrackingRef.current = isTrackingSelected;
@@ -906,7 +912,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       }
 
       const camTarget = camTargetStateRef.current;
-      if (dragButton === 2 || e.shiftKey) {
+      const isSwapDrag = dragButton === 2 || e.shiftKey;
+      const shouldPan =
+        dragButton === 1 || (dragMode3DRef.current === 'pan' ? !isSwapDrag : isSwapDrag);
+      if (shouldPan) {
         if (isTrackingRef.current) onStopTrackingRef.current();
         const panScale = camTarget.radius * 0.0014;
         const right = new THREE.Vector3();
@@ -1006,12 +1015,43 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
+    // Keyboard panning (Arrow keys / WASD) for smooth 3D left/right/up/down navigation
+    const pressedKeys = new Set<string>();
+    const PAN_KEYS = new Set([
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'KeyA',
+      'KeyD',
+      'KeyW',
+      'KeyS',
+    ]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (PAN_KEYS.has(e.code)) {
+        if (e.code.startsWith('Arrow')) e.preventDefault();
+        pressedKeys.add(e.code);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressedKeys.delete(e.code);
+    };
+    const onWindowBlur = () => {
+      pressedKeys.clear();
+    };
+
     glCanvas.addEventListener('pointerdown', onPointerDown);
     glCanvas.addEventListener('pointermove', onPointerMove);
     glCanvas.addEventListener('pointerup', onPointerUp);
     glCanvas.addEventListener('pointercancel', onPointerUp);
     glCanvas.addEventListener('wheel', onWheel, { passive: false });
     glCanvas.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     const handleResize = () => {
       if (!container) return;
@@ -1031,6 +1071,9 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const tmpQuat = new THREE.Quaternion();
     const unitX = new THREE.Vector3(1, 0, 0);
     const tmpColor = new THREE.Color();
+    const tmpPanRight = new THREE.Vector3();
+    const tmpPanUp = new THREE.Vector3();
+    const tmpPanFwd = new THREE.Vector3();
 
     let rafId = 0;
     let lastFrameSec = 0;
@@ -1182,6 +1225,24 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       // Smoothly damp spherical camera toward target
       const cur = camCurrentStateRef.current;
       const tgt = camTargetStateRef.current;
+
+      // Apply continuous keyboard panning (WASD / Arrow keys)
+      if (pressedKeys.size > 0) {
+        let panX = 0;
+        let panY = 0;
+        if (pressedKeys.has('ArrowLeft') || pressedKeys.has('KeyA')) panX -= 1;
+        if (pressedKeys.has('ArrowRight') || pressedKeys.has('KeyD')) panX += 1;
+        if (pressedKeys.has('ArrowUp') || pressedKeys.has('KeyW')) panY += 1;
+        if (pressedKeys.has('ArrowDown') || pressedKeys.has('KeyS')) panY -= 1;
+        if (panX !== 0 || panY !== 0) {
+          if (isTrackingRef.current) onStopTrackingRef.current();
+          const panSpeed = tgt.radius * 0.85 * frameDt;
+          camera.matrix.extractBasis(tmpPanRight, tmpPanUp, tmpPanFwd);
+          tgt.target.addScaledVector(tmpPanRight, panX * panSpeed);
+          tgt.target.addScaledVector(tmpPanUp, panY * panSpeed);
+        }
+      }
+
       const damp = 1 - Math.exp(-frameDt * 9.5);
       cur.theta += (tgt.theta - cur.theta) * damp;
       cur.phi += (tgt.phi - cur.phi) * damp;
@@ -1522,6 +1583,9 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       glCanvas.removeEventListener('pointerdown', onPointerDown);
       glCanvas.removeEventListener('pointermove', onPointerMove);
       glCanvas.removeEventListener('pointerup', onPointerUp);
@@ -1588,7 +1652,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       <div
         ref={containerRef}
         className={`w-full h-full ${
-          isLaunchMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+          isLaunchMode
+            ? 'cursor-crosshair'
+            : dragMode3D === 'pan'
+              ? 'cursor-move'
+              : 'cursor-grab active:cursor-grabbing'
         }`}
       />
 
@@ -1645,13 +1713,45 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         )}
 
         <div className="bg-slate-950/85 backdrop-blur-xl border border-slate-800/90 rounded-xl px-2.5 py-2 shadow-2xl flex flex-col gap-1.5">
-          <div className="text-[9px] font-mono uppercase tracking-wider text-cyan-300/90 flex items-center justify-between gap-3">
-            <span>3D Camera Angle</span>
-            <span className="text-slate-500">
+          <div className="text-[9px] font-mono uppercase tracking-wider text-cyan-300/90 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span>3D Camera</span>
+              <div
+                className="inline-flex rounded-md border border-slate-700/80 bg-slate-900/90 p-0.5"
+                role="group"
+                aria-label="3D Drag Mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => setDragMode3D('orbit')}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition ${
+                    dragMode3D === 'orbit'
+                      ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Left-drag / 1-finger rotates 3D space"
+                >
+                  Orbit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDragMode3D('pan')}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition ${
+                    dragMode3D === 'pan'
+                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Left-drag / 1-finger pans left, right, up, and down"
+                >
+                  Pan
+                </button>
+              </div>
+            </div>
+            <span className="text-slate-500 hidden sm:inline">
               Rs {rs.toFixed(0)} · PS {ps.toFixed(0)} · ISCO {isco.toFixed(0)}
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 flex-wrap">
             {(
               [
                 { id: 'inclined', label: 'Inclined 35°' },
@@ -1674,10 +1774,14 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
             ))}
           </div>
           <div className="hidden sm:block text-[9px] font-mono text-slate-400">
-            Drag: Orbit · Shift/Right-Drag: Pan · Scroll: Zoom · Click: Inspect Body
+            {dragMode3D === 'pan'
+              ? 'Drag / WASD / Arrows: Pan · Right/Shift-Drag: Orbit · Scroll: Zoom'
+              : 'Drag: Orbit · Right/Middle/Shift-Drag or WASD/Arrows: Pan · Scroll: Zoom'}
           </div>
           <div className="sm:hidden text-[9px] font-mono text-slate-400">
-            1-Finger: Orbit · Pinch: Zoom · 2-Finger: Pan · Tap: Inspect
+            {dragMode3D === 'pan'
+              ? '1-Finger: Pan · Pinch: Zoom · 2-Finger: Pan · Tap: Inspect'
+              : '1-Finger: Orbit · Pinch: Zoom · 2-Finger: Pan · Tap: Inspect'}
           </div>
         </div>
       </div>
