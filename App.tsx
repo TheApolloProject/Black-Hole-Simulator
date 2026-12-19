@@ -96,13 +96,15 @@ const createPlanetarySystemBodies = (
     const lvx = -Math.sin(p.phaseAngle) * vLocal;
     const lvy = Math.cos(p.phaseAngle) * vLocal;
 
+    const pz = starPos.z ?? 0;
+    const vz = starVel.z ?? 0;
     return {
       id: `sys-${key.toLowerCase()}-p${idx}-${stamp}`,
       name: p.name,
       presetKey: p.presetKey,
       type: CelestialType.PLANET,
-      pos: { x: starPos.x + lx, y: starPos.y + ly },
-      vel: { x: starVel.x + lvx, y: starVel.y + lvy },
+      pos: pz === 0 ? { x: starPos.x + lx, y: starPos.y + ly } : { x: starPos.x + lx, y: starPos.y + ly, z: pz },
+      vel: vz === 0 ? { x: starVel.x + lvx, y: starVel.y + lvy } : { x: starVel.x + lvx, y: starVel.y + lvy, z: vz },
       mass: p.mass,
       radius: p.radius,
       color: p.color,
@@ -793,6 +795,7 @@ const App: React.FC = () => {
               setObjects={setObjects}
               viewport={viewport}
               setViewport={setViewport}
+              onLaunchBody={handleLaunchBody}
               selectedObjectId={selectedObjectId}
               onSelectObject={handleSelectObject}
               isTrackingSelected={isTrackingSelected}
