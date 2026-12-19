@@ -4,6 +4,7 @@ import {
   Camera3DPreset,
   CelestialObject,
   CelestialType,
+  ScientificGalaxyId,
   SimulationConfig,
   StellarCollisionEventInfo,
   Vector2,
@@ -37,6 +38,16 @@ import {
   disposeShared3DResources,
   predictTrajectory3D,
 } from '../utils/celestial3DFactory';
+import {
+  Galaxy3DSceneBundle,
+  applyNebulaSpectralMode3D,
+  buildGalaxy3DScene,
+  resolveLandmarkFromUserData,
+  resolveMilkyWayHitFromUserData,
+} from '../utils/galaxyNebula3DBuilder';
+import { NebulaSpectralMode } from '../utils/nebulaCatalog';
+import { MilkyWayHitResult } from '../utils/milkyWayRenderer';
+import { ExtragalacticLandmark } from '../utils/scientificGalaxiesCatalog';
 import { MAX_TRAIL_LENGTH } from '../constants';
 
 interface BlackHoleCanvas3DProps {
@@ -59,6 +70,12 @@ interface BlackHoleCanvas3DProps {
   onQualityUpdate?: (tier: 'high' | 'balanced' | 'performance') => void;
   onBlackHoleMerger?: (addedMass: number, mergedName: string) => void;
   onStellarCollision?: (event: StellarCollisionEventInfo) => void;
+  selectedMilkyWaySystemId?: string | null;
+  selectedNebulaId?: string | null;
+  nebulaSpectralMode?: NebulaSpectralMode;
+  selectedLandmarkId?: string | null;
+  onSelectMilkyWayTarget?: (hit: MilkyWayHitResult | null) => void;
+  onSelectExtragalacticLandmark?: (landmark: ExtragalacticLandmark | null) => void;
 }
 
 interface SphericalCameraState {
@@ -202,6 +219,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   onQualityUpdate,
   onBlackHoleMerger,
   onStellarCollision,
+  selectedMilkyWaySystemId = null,
+  selectedNebulaId = null,
+  nebulaSpectralMode = 'optical' as NebulaSpectralMode,
+  selectedLandmarkId = null,
+  onSelectMilkyWayTarget,
+  onSelectExtragalacticLandmark,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -212,6 +235,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const isTrackingRef = useRef(isTrackingSelected);
   const launchInclinationRef = useRef<number>(launchInclinationDeg);
   const onLaunchBodyRef = useRef(onLaunchBody);
+  const nebulaSpectralModeRef = useRef<NebulaSpectralMode>(nebulaSpectralMode);
+  const onSelectMilkyWayTargetRef = useRef(onSelectMilkyWayTarget);
+  const onSelectLandmarkRef = useRef(onSelectExtragalacticLandmark);
+  const galaxyBundleRef = useRef<Galaxy3DSceneBundle | null>(null);
   const simObjectsRef = useRef<CelestialObject[]>(objects);
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
   const gwRipplesRef = useRef<GravitationalWaveRipple[]>([]);
@@ -251,6 +278,50 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   useEffect(() => {
     onLaunchBodyRef.current = onLaunchBody;
   }, [onLaunchBody]);
+
+  useEffect(() => {
+    nebulaSpectralModeRef.current = nebulaSpectralMode;
+    if (galaxyBundleRef.current) {
+      applyNebulaSpectralMode3D(galaxyBundleRef.current.nebulaEntries, nebulaSpectralMode);
+    }
+  }, [nebulaSpectralMode]);
+
+  useEffect(() => {
+    onSelectMilkyWayTargetRef.current = onSelectMilkyWayTarget;
+  }, [onSelectMilkyWayTarget]);
+
+  useEffect(() => {
+    onSelectLandmarkRef.current = onSelectExtragalacticLandmark;
+  }, [onSelectExtragalacticLandmark]);
+
+  // Smoothly fly 3D camera when selecting a Milky Way system, nebula, or extragalactic landmark
+  useEffect(() => {
+    const bundle = galaxyBundleRef.current;
+    if (!bundle) return;
+    const key = selectedMilkyWaySystemId
+      ? `sys:${selectedMilkyWaySystemId}`
+      : selectedNebulaId
+        ? `neb:${selectedNebulaId}`
+        : selectedLandmarkId
+          ? `lm:${selectedLandmarkId}`
+          : null;
+    if (!key) return;
+    const focus = bundle.focusPoints.get(key);
+    if (focus) {
+      camTargetStateRef.current.target.copy(focus.pos);
+      camTargetStateRef.current.radius = focus.recommendedRadius;
+      camTargetStateRef.current.phi = 0.92;
+    }
+  }, [selectedMilkyWaySystemId, selectedNebulaId, selectedLandmarkId]);
+
+  // Frame full 3D galaxy nicely when entering galaxy mode
+  useEffect(() => {
+    if (config.activeGalaxyId !== null) {
+      camTargetStateRef.current.target.set(0, 0, 0);
+      camTargetStateRef.current.radius = 2400;
+      camTargetStateRef.current.phi = 0.88;
+    }
+  }, [config.activeGalaxyId]);
 
   // Sync external mutations (spawn, scenario load, burn, remove) into live physics ref
   useEffect(() => {
@@ -558,6 +629,26 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     >();
     const velocityArrows = new Map<string, THREE.ArrowHelper>();
 
+    // 7. Dynamic 3D Volumetric Galaxy & Nebula Container (built on demand when activeGalaxyId != null)
+    const galaxyRootGroup = new THREE.Group();
+    scene.add(galaxyRootGroup);
+    let mountedGalaxyId: ScientificGalaxyId | null = null;
+
+    const ensureGalaxyMounted = (nextGalaxyId: ScientificGalaxyId | null) => {
+      if (nextGalaxyId === mountedGalaxyId) return;
+      if (galaxyBundleRef.current) {
+        galaxyRootGroup.remove(galaxyBundleRef.current.group);
+        galaxyBundleRef.current.dispose();
+        galaxyBundleRef.current = null;
+      }
+      mountedGalaxyId = nextGalaxyId;
+      if (nextGalaxyId !== null) {
+        const bundle = buildGalaxy3DScene(nextGalaxyId, sharedRes, nebulaSpectralModeRef.current);
+        galaxyBundleRef.current = bundle;
+        galaxyRootGroup.add(bundle.group);
+      }
+    };
+
     // Pointer interaction (Orbit / Pan / Zoom / Click-to-Select / 3D Inclined Drag-to-Launch)
     let isDragging = false;
     let isLaunching3D = false;
@@ -598,8 +689,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       movedDistance = 0;
       glCanvas.setPointerCapture(e.pointerId);
 
-      // Left-drag in Launch mode starts 3D inclined slingshot launch
-      if (configRef.current.interactionMode === 'launch' && e.button === 0 && !e.shiftKey) {
+      // Left-drag in Launch mode starts 3D inclined slingshot launch (only in Black Hole sandbox)
+      if (
+        configRef.current.activeGalaxyId === null &&
+        configRef.current.interactionMode === 'launch' &&
+        e.button === 0 &&
+        !e.shiftKey
+      ) {
         if (raycastToLaunchPlane(e.clientX, e.clientY, launchStartWorld)) {
           isLaunching3D = true;
           launchCurrentWorld.copy(launchStartWorld);
@@ -700,12 +796,33 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         }
       }
 
-      // Short click without drag -> 3D raycast pick body (traversing groups/rings)
+      // Short click without drag -> 3D raycast pick (Galaxy target or Sandbox body)
       if (movedDistance < 6 && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 6) {
         const rect = glCanvas.getBoundingClientRect();
         ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(ndc, camera);
+
+        const activeGal = configRef.current.activeGalaxyId;
+        if (activeGal !== null && galaxyBundleRef.current) {
+          const hits = raycaster.intersectObjects(galaxyBundleRef.current.pickables, false);
+          if (hits.length > 0) {
+            const ud = hits[0].object.userData as Record<string, unknown>;
+            if (activeGal === 'milky_way') {
+              const mwHit = resolveMilkyWayHitFromUserData(ud);
+              if (mwHit && onSelectMilkyWayTargetRef.current) {
+                onSelectMilkyWayTargetRef.current(mwHit);
+              }
+            } else {
+              const lm = resolveLandmarkFromUserData(activeGal, ud);
+              if (lm && onSelectLandmarkRef.current) {
+                onSelectLandmarkRef.current(lm);
+              }
+            }
+          }
+          return;
+        }
+
         const groups = Array.from(bodyRecords.values()).map(r => r.group);
         const hits = raycaster.intersectObjects(groups, true);
         if (hits.length > 0) {
@@ -812,15 +929,36 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       }
 
       // Overlay visibility & adaptive raymarch shader uniforms
+      const inGalaxyMode = cfg.activeGalaxyId !== null;
+      ensureGalaxyMounted(cfg.activeGalaxyId);
+
       const isWireframe = cfg.renderMode === 'wireframe';
-      funnelLines.visible = cfg.showGrid;
-      refRingsGroup.visible = cfg.showReferenceRings;
-      photonShellMesh.visible = cfg.showReferenceRings || isWireframe;
+      funnelLines.visible = !inGalaxyMode && cfg.showGrid;
+      refRingsGroup.visible = !inGalaxyMode && cfg.showReferenceRings;
+      photonShellMesh.visible = !inGalaxyMode && (cfg.showReferenceRings || isWireframe);
+      bhGroup.visible = !inGalaxyMode;
+      bodiesGroup.visible = !inGalaxyMode;
+      trailsGroup.visible = !inGalaxyMode;
+      vectorsGroup.visible = !inGalaxyMode;
+      fxGroup.visible = !inGalaxyMode;
       horizonMat.colorWrite = isWireframe;
-      raymarchQuad.visible = !isWireframe;
+      raymarchQuad.visible = !inGalaxyMode && !isWireframe;
+
+      // Animate 3D galaxy exoplanet orbits & gentle galactic rotation when in galaxy mode
+      if (inGalaxyMode && galaxyBundleRef.current) {
+        const bundle = galaxyBundleRef.current;
+        for (const orb of bundle.planetOrbits) {
+          const ang = orb.phase + nowSec * orb.speed * (cfg.isPaused ? 0 : Math.max(0.2, cfg.timeScale));
+          orb.mesh.position.set(
+            orb.center.x + Math.cos(ang) * orb.orbitR,
+            orb.center.y,
+            orb.center.z + Math.sin(ang) * orb.orbitR
+          );
+        }
+      }
 
       // Inclined Launch Plane visual reticle when in launch mode
-      launchPlaneGroup.visible = cfg.interactionMode === 'launch';
+      launchPlaneGroup.visible = !inGalaxyMode && cfg.interactionMode === 'launch';
       if (launchPlaneGroup.visible) {
         launchPlaneGroup.rotation.x = (launchInclinationRef.current * Math.PI) / 180;
       }
@@ -1140,7 +1278,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       }
 
       // Selection reticle facing camera
-      if (selectedPos) {
+      if (!inGalaxyMode && selectedPos) {
         selectionRingMesh.visible = true;
         selectionRingMesh.position.copy(selectedPos);
         selectionRingMesh.scale.setScalar(selectedRadius);
@@ -1231,6 +1369,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         entry.geom.dispose();
         (entry.line.material as THREE.Material).dispose();
       });
+      if (galaxyBundleRef.current) {
+        galaxyRootGroup.remove(galaxyBundleRef.current.group);
+        galaxyBundleRef.current.dispose();
+        galaxyBundleRef.current = null;
+      }
       disposeShared3DResources(sharedRes);
       renderer.dispose();
     };
@@ -1248,7 +1391,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const rs = getSchwarzschildRadius(config.blackHoleMass);
   const ps = getPhotonSphereRadius(rs);
   const isco = getIscoRadius(rs);
-  const isLaunchMode = config.interactionMode === 'launch';
+  const isLaunchMode = config.interactionMode === 'launch' && config.activeGalaxyId === null;
 
   return (
     <div className="w-full h-full relative select-none">

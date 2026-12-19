@@ -196,9 +196,6 @@ const App: React.FC = () => {
 
   const handleChangeViewDimension = useCallback((dim: ViewDimension) => {
     setViewDimension(dim);
-    if (dim === '3d') {
-      setConfig(prev => (prev.activeGalaxyId !== null ? { ...prev, activeGalaxyId: null } : prev));
-    }
     setObjectsVersion(v => v + 1);
   }, []);
 
@@ -780,7 +777,7 @@ const App: React.FC = () => {
     <div className="w-screen h-screen bg-[#03050a] overflow-hidden flex relative">
       {/* Main Simulation Canvas (2D Canvas or Lazy-Loaded 3D WebGL2 Observatory) */}
       <div className="flex-1 h-full relative">
-        {viewDimension === '3d' && config.activeGalaxyId === null ? (
+        {viewDimension === '3d' ? (
           <Suspense
             fallback={
               <div className="w-full h-full flex items-center justify-center bg-[#03050a] text-cyan-300 font-mono text-xs tracking-wider">
@@ -808,6 +805,12 @@ const App: React.FC = () => {
               onQualityUpdate={setResolvedQuality}
               onBlackHoleMerger={handleBlackHoleMerger}
               onStellarCollision={handleStellarCollision}
+              selectedMilkyWaySystemId={selectedMwSystem?.id ?? null}
+              selectedNebulaId={selectedNebula?.id ?? null}
+              nebulaSpectralMode={nebulaSpectralMode}
+              selectedLandmarkId={selectedLandmark?.id ?? null}
+              onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
+              onSelectExtragalacticLandmark={setSelectedLandmark}
             />
           </Suspense>
         ) : (
