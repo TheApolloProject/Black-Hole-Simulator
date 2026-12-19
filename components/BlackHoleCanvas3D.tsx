@@ -20,6 +20,12 @@ import {
   stepSimulation,
 } from '../utils/simulationEngine';
 import { TrailRingPool } from '../utils/trailPool';
+import {
+  BLACK_HOLE_RAYMARCH_FRAG,
+  BLACK_HOLE_RAYMARCH_VERT,
+  RAYMARCH_QUALITY_PROFILES,
+  createBlackHoleRaymarchUniforms,
+} from '../utils/blackHoleShader3D';
 import { MAX_TRAIL_LENGTH } from '../constants';
 
 interface BlackHoleCanvas3DProps {
@@ -59,18 +65,6 @@ const PRESET_VIEWS: Record<Camera3DPreset, { theta: number; phi: number; radius:
 
 const FIXED_STEP = 1 / 60;
 const BASE_ZOOM_RADIUS = 740;
-
-// Deterministic PRNG for 360° spherical spectral starfield
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // Build Flamm's paraboloid embedding grid geometry: y(r) = -depth * sqrt(rs * (r - rs))
 function buildFlammFunnelGeometry(rs: number, outerRadius: number, radialRings: number, spokes: number): THREE.BufferGeometry {
@@ -171,84 +165,6 @@ function createHorizontalRing(radius: number, color: number, opacity: number, se
   });
   return new THREE.LineLoop(geom, mat);
 }
-
-// Lightweight GLSL shader for the Epic 1 baseline 3D Doppler-beamed accretion disk
-const ACCRETION_DISK_VERT = `
-  varying vec2 vUv;
-  varying vec3 vLocalPos;
-  varying vec3 vWorldPos;
-  void main() {
-    vUv = uv;
-    vLocalPos = position;
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const ACCRETION_DISK_FRAG = `
-  uniform float uTime;
-  uniform float uInnerR;
-  uniform float uOuterR;
-  uniform float uDoppler;
-  varying vec2 vUv;
-  varying vec3 vLocalPos;
-  varying vec3 vWorldPos;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash(i);
-    float b = hash(i + vec2(1.0, 0.0));
-    float c = hash(i + vec2(0.0, 1.0));
-    float d = hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  void main() {
-    float r = length(vLocalPos.xz);
-    float normR = clamp((r - uInnerR) / max(0.001, (uOuterR - uInnerR)), 0.0, 1.0);
-    if (r < uInnerR || r > uOuterR) discard;
-
-    float angle = atan(vLocalPos.z, vLocalPos.x);
-    float keplerSpeed = 2.4 / pow(max(0.18, normR + 0.16), 1.25);
-    float swirl = angle + uTime * keplerSpeed + normR * 7.5;
-
-    float n1 = noise(vec2(normR * 12.0, swirl * 2.2));
-    float n2 = noise(vec2(normR * 26.0 - uTime * 0.4, swirl * 4.5));
-    float bands = 0.55 + 0.45 * sin(normR * 28.0 - uTime * 1.4 + n1 * 3.5);
-    float filament = mix(0.45, 1.25, n1 * 0.6 + n2 * 0.4) * bands;
-
-    // Relativistic Doppler beaming: tangential velocity projected along view vector
-    vec3 tangent = normalize(vec3(-vLocalPos.z, 0.0, vLocalPos.x));
-    vec3 toCam = normalize(cameraPosition - vWorldPos);
-    float approach = dot(tangent, toCam);
-    float dopplerBoost = mix(1.0, clamp(1.0 + approach * 0.65, 0.42, 1.75), uDoppler);
-
-    // Thermal blackbody palette: white-blue inner ISCO -> gold -> crimson outer edge
-    vec3 innerCol = vec3(1.0, 0.96, 0.88);
-    vec3 midCol = vec3(1.0, 0.62, 0.18);
-    vec3 outerCol = vec3(0.68, 0.16, 0.06);
-    vec3 baseCol = normR < 0.35
-      ? mix(innerCol, midCol, normR / 0.35)
-      : mix(midCol, outerCol, (normR - 0.35) / 0.65);
-
-    // Slight blue-shift on approaching limb, red-shift on receding limb
-    baseCol += vec3(-0.08, 0.04, 0.22) * max(0.0, approach) * uDoppler;
-    baseCol *= vec3(1.0, 0.85, 0.72) * (1.0 - max(0.0, -approach) * 0.25 * uDoppler) + (1.0 - uDoppler) * 0.0;
-
-    float innerFade = smoothstep(0.0, 0.09, normR);
-    float outerFade = 1.0 - smoothstep(0.62, 1.0, normR);
-    float alpha = innerFade * outerFade * filament * 0.88;
-
-    gl_FragColor = vec4(baseCol * filament * dopplerBoost * 1.35, clamp(alpha, 0.0, 0.95));
-  }
-`;
 
 const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   config,
@@ -396,63 +312,48 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     rimLight.position.set(-400, 320, -300);
     scene.add(rimLight);
 
-    // 1. 360° Deep-Sky Spectral Starfield Skybox (2,800 O/B/A/F/G/K/M stars)
-    const starCount = 2800;
-    const starRand = mulberry32(42019);
-    const starPositions = new Float32Array(starCount * 3);
-    const starColors = new Float32Array(starCount * 3);
-    const spectralPalette = [
-      new THREE.Color('#9bb8ff'), // O/B
-      new THREE.Color('#cad8ff'), // A
-      new THREE.Color('#f8f7ff'), // F
-      new THREE.Color('#fff2d6'), // G
-      new THREE.Color('#ffd2a1'), // K
-      new THREE.Color('#ffad70'), // M
-    ];
-    for (let i = 0; i < starCount; i++) {
-      const u = starRand();
-      const v = starRand();
-      const theta = 2 * Math.PI * u;
-      const phi = Math.acos(2 * v - 1);
-      // Slight Milky Way galactic band concentration
-      const galacticBias = starRand() < 0.35 ? (phi - Math.PI / 2) * 0.25 + Math.PI / 2 : phi;
-      const dist = 9500 + starRand() * 4500;
-      starPositions[i * 3] = dist * Math.sin(galacticBias) * Math.cos(theta);
-      starPositions[i * 3 + 1] = dist * Math.cos(galacticBias);
-      starPositions[i * 3 + 2] = dist * Math.sin(galacticBias) * Math.sin(theta);
+    // 1. Fullscreen GLSL Relativistic Schwarzschild Black Hole Raymarcher
+    //    (renders lensed 360° starfield + gravitational light bending + volumetric Doppler disk)
+    const initialRs = getSchwarzschildRadius(configRef.current.blackHoleMass);
+    let lastBuiltRs = initialRs;
+    let resolvedQuality: 'high' | 'balanced' | 'performance' =
+      configRef.current.qualityTier === 'auto' ? 'high' : configRef.current.qualityTier;
 
-      const spec = spectralPalette[Math.floor(starRand() * spectralPalette.length)];
-      const mag = 0.45 + Math.pow(starRand(), 2.2) * 0.55;
-      starColors[i * 3] = spec.r * mag;
-      starColors[i * 3 + 1] = spec.g * mag;
-      starColors[i * 3 + 2] = spec.b * mag;
-    }
-    const starGeom = new THREE.BufferGeometry();
-    starGeom.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeom.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-    const starMat = new THREE.PointsMaterial({
-      size: 22,
-      sizeAttenuation: true,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.9,
+    const raymarchUniforms = createBlackHoleRaymarchUniforms(
+      initialRs,
+      configRef.current.showLensing,
+      configRef.current.renderMode !== 'wireframe',
+      configRef.current.showDopplerDisk,
+      configRef.current.deepSkyExposure,
+      resolvedQuality
+    );
+    const raymarchGeom = new THREE.PlaneGeometry(2, 2);
+    const raymarchMat = new THREE.ShaderMaterial({
+      vertexShader: BLACK_HOLE_RAYMARCH_VERT,
+      fragmentShader: BLACK_HOLE_RAYMARCH_FRAG,
+      uniforms: raymarchUniforms,
+      depthTest: false,
       depthWrite: false,
     });
-    const starField = new THREE.Points(starGeom, starMat);
-    scene.add(starField);
+    const raymarchQuad = new THREE.Mesh(raymarchGeom, raymarchMat);
+    raymarchQuad.frustumCulled = false;
+    raymarchQuad.renderOrder = -100;
+    scene.add(raymarchQuad);
 
-    // 2. Central Black Hole Group (scales dynamically with Schwarzschild radius)
+    // 2. Central Black Hole Depth Occluder & Reference Geometry
     const bhGroup = new THREE.Group();
     scene.add(bhGroup);
 
-    const initialRs = getSchwarzschildRadius(configRef.current.blackHoleMass);
-    let lastBuiltRs = initialRs;
-
-    // Event Horizon pitch-black sphere
+    // Event Horizon depth-only occlusion sphere (1.0 Rs): occludes 3D bodies passing behind the shadow
     const horizonGeom = new THREE.SphereGeometry(1, 48, 36);
-    const horizonMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    const horizonMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      colorWrite: false,
+      depthWrite: true,
+    });
     const horizonMesh = new THREE.Mesh(horizonGeom, horizonMat);
     horizonMesh.scale.setScalar(initialRs);
+    horizonMesh.renderOrder = -10;
     bhGroup.add(horizonMesh);
 
     // Photon Sphere translucent shell (1.5 Rs)
@@ -466,41 +367,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const photonShellMesh = new THREE.Mesh(photonShellGeom, photonShellMat);
     photonShellMesh.scale.setScalar(initialRs);
     bhGroup.add(photonShellMesh);
-
-    // Camera-facing subtle photon ring glow halo
-    const haloRingGeom = new THREE.RingGeometry(1.01, 1.58, 96);
-    const haloRingMat = new THREE.MeshBasicMaterial({
-      color: 0xfde68a,
-      transparent: true,
-      opacity: 0.34,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const haloRingMesh = new THREE.Mesh(haloRingGeom, haloRingMat);
-    haloRingMesh.scale.setScalar(initialRs);
-    bhGroup.add(haloRingMesh);
-
-    // Equatorial Volumetric-Style Accretion Disk (custom Doppler shader)
-    const diskUniforms = {
-      uTime: { value: 0 },
-      uInnerR: { value: initialRs * 1.85 },
-      uOuterR: { value: initialRs * 6.4 },
-      uDoppler: { value: configRef.current.showDopplerDisk ? 1.0 : 0.0 },
-    };
-    const diskGeom = new THREE.RingGeometry(initialRs * 1.85, initialRs * 6.4, 128, 8);
-    diskGeom.rotateX(-Math.PI / 2);
-    const diskMat = new THREE.ShaderMaterial({
-      vertexShader: ACCRETION_DISK_VERT,
-      fragmentShader: ACCRETION_DISK_FRAG,
-      uniforms: diskUniforms,
-      transparent: true,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const diskMesh = new THREE.Mesh(diskGeom, diskMat);
-    bhGroup.add(diskMesh);
 
     // 3. Reference Rings (Event Horizon 1.0 Rs, Photon Sphere 1.5 Rs, ISCO 3.0 Rs)
     const refRingsGroup = new THREE.Group();
@@ -636,16 +502,15 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     glCanvas.addEventListener('wheel', onWheel, { passive: false });
     glCanvas.addEventListener('contextmenu', onContextMenu);
 
-    // Resize handling
+    // Resize handling (tied to adaptive Raymarch QualityTier DPR cap)
     const handleResize = () => {
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      const q = configRef.current.qualityTier;
-      const maxDpr = q === 'high' ? 2.0 : q === 'performance' ? 1.15 : 1.5;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+      const profile = RAYMARCH_QUALITY_PROFILES[resolvedQuality];
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.maxDpr));
       renderer.setSize(w, h, false);
     };
     handleResize();
@@ -658,7 +523,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     let lastHudSyncMs = 0;
     let fpsCounter = 0;
     let lastFpsMs = performance.now();
-    let resolvedQuality: 'high' | 'balanced' | 'performance' = 'high';
 
     const animate = (nowMs: number) => {
       rafId = requestAnimationFrame(animate);
@@ -706,15 +570,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         lastBuiltRs = rs;
         horizonMesh.scale.setScalar(rs);
         photonShellMesh.scale.setScalar(rs);
-        haloRingMesh.scale.setScalar(rs);
         refRingsGroup.scale.setScalar(rs);
-
-        diskUniforms.uInnerR.value = rs * 1.85;
-        diskUniforms.uOuterR.value = rs * 6.4;
-        const newDiskGeom = new THREE.RingGeometry(rs * 1.85, rs * 6.4, 128, 8);
-        newDiskGeom.rotateX(-Math.PI / 2);
-        diskMesh.geometry.dispose();
-        diskMesh.geometry = newDiskGeom;
 
         const newFunnel = buildFlammFunnelGeometry(rs, Math.max(950, rs * 22), 22, 36);
         funnelLines.geometry.dispose();
@@ -722,15 +578,23 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         funnelGeom = newFunnel;
       }
 
-      // Overlay visibility & shader uniforms
+      // Overlay visibility & adaptive raymarch shader uniforms
+      const isWireframe = cfg.renderMode === 'wireframe';
       funnelLines.visible = cfg.showGrid;
       refRingsGroup.visible = cfg.showReferenceRings;
-      photonShellMesh.visible = cfg.showReferenceRings;
-      haloRingMesh.visible = cfg.showLensing;
-      diskMesh.visible = cfg.renderMode !== 'wireframe';
-      diskUniforms.uTime.value = nowSec;
-      diskUniforms.uDoppler.value = cfg.showDopplerDisk ? 1.0 : 0.0;
-      starMat.opacity = Math.max(0.25, Math.min(1.0, cfg.deepSkyExposure * 0.85));
+      photonShellMesh.visible = cfg.showReferenceRings || isWireframe;
+      horizonMat.colorWrite = isWireframe;
+      raymarchQuad.visible = !isWireframe;
+
+      const qualityProfile = RAYMARCH_QUALITY_PROFILES[resolvedQuality];
+      raymarchUniforms.uRs.value = rs;
+      raymarchUniforms.uTime.value = nowSec;
+      raymarchUniforms.uShowLensing.value = cfg.showLensing ? 1.0 : 0.0;
+      raymarchUniforms.uShowDisk.value = isWireframe ? 0.0 : 1.0;
+      raymarchUniforms.uShowDoppler.value = cfg.showDopplerDisk ? 1.0 : 0.0;
+      raymarchUniforms.uExposure.value = cfg.deepSkyExposure;
+      raymarchUniforms.uMaxSteps.value = qualityProfile.maxSteps;
+      raymarchUniforms.uStepScale.value = qualityProfile.stepScale;
 
       // Smoothly track selected body in 3D if enabled
       const liveObjects = simObjectsRef.current;
@@ -761,7 +625,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         cur.target.z + cur.radius * sinPhi * Math.sin(cur.theta)
       );
       camera.lookAt(cur.target);
-      haloRingMesh.lookAt(camera.position);
+      camera.updateMatrixWorld();
+      raymarchUniforms.uCamPos.value.copy(camera.position);
+      raymarchUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
+      raymarchUniforms.uCamWorld.value.copy(camera.matrixWorld);
 
       // Sync 3D body meshes, trails, and velocity arrows
       const activeIds = new Set<string>();
@@ -957,16 +824,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       glCanvas.removeEventListener('webglcontextrestored', handleContextRestored);
 
       // Dispose all GPU resources cleanly
-      starGeom.dispose();
-      starMat.dispose();
+      raymarchGeom.dispose();
+      raymarchMat.dispose();
       horizonGeom.dispose();
       horizonMat.dispose();
       photonShellGeom.dispose();
       photonShellMat.dispose();
-      haloRingGeom.dispose();
-      haloRingMat.dispose();
-      diskMesh.geometry.dispose();
-      diskMat.dispose();
       funnelGeom.dispose();
       funnelMat.dispose();
       sharedSphereGeom.dispose();
