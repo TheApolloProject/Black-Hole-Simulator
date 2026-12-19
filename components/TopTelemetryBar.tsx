@@ -2,14 +2,16 @@ import React, { useState } from 'react';
 import {
   Activity,
   BookOpen,
+  Box,
   CircleDot,
   Eye,
   Grid3X3,
+  Layers,
   Navigation,
   Settings,
   X,
 } from 'lucide-react';
-import { SimulationConfig, ViewportState } from '../types';
+import { SimulationConfig, ViewDimension, ViewportState } from '../types';
 import { getSchwarzschildRadius } from '../utils/physics';
 
 interface TopTelemetryBarProps {
@@ -20,6 +22,8 @@ interface TopTelemetryBarProps {
   fps: number;
   resolvedQuality: 'high' | 'balanced' | 'performance';
   centralBlackHoleName: string;
+  viewDimension: ViewDimension;
+  onChangeViewDimension: (dim: ViewDimension) => void;
   isSidebarExpanded: boolean;
   toggleSidebar: () => void;
 }
@@ -65,6 +69,8 @@ const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
   fps,
   resolvedQuality,
   centralBlackHoleName,
+  viewDimension,
+  onChangeViewDimension,
   isSidebarExpanded,
   toggleSidebar,
 }) => {
@@ -125,8 +131,38 @@ const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
           </div>
         </div>
 
-        {/* Overlay Quick Toggles, Legend, FPS & Controls Drawer */}
+        {/* Overlay Quick Toggles, 2D/3D Switch, Legend, FPS & Controls Drawer */}
         <div className="flex items-center gap-1.5">
+          {/* 2D / 3D Observatory Dimension Switch */}
+          <div
+            className="flex items-center bg-slate-900/90 border border-slate-700/80 rounded-lg p-0.5 mr-1"
+            role="group"
+            aria-label="Observatory Dimension"
+          >
+            <button
+              onClick={() => onChangeViewDimension('2d')}
+              className={`px-2 py-0.5 rounded-md text-[11px] font-mono flex items-center gap-1 transition ${
+                viewDimension === '2d'
+                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+              title="2D Relativistic Observatory"
+            >
+              <Layers size={11} /> 2D
+            </button>
+            <button
+              onClick={() => onChangeViewDimension('3d')}
+              className={`px-2 py-0.5 rounded-md text-[11px] font-mono flex items-center gap-1 transition ${
+                viewDimension === '3d'
+                  ? 'bg-violet-500/30 text-violet-200 border border-violet-400/60 shadow-[0_0_10px_rgba(139,92,246,0.25)]'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+              title="3D WebGL2 Relativistic Observatory"
+            >
+              <Box size={11} /> 3D
+            </button>
+          </div>
+
           <div className="hidden lg:flex items-center gap-1 pr-2 mr-1 border-r border-slate-800">
             <button
               onClick={() => toggleOverlay('showGrid')}
