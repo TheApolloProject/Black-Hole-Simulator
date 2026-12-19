@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
 import {
   Camera3DPreset,
@@ -41,6 +41,7 @@ import {
 import {
   Galaxy3DSceneBundle,
   applyNebulaSpectralMode3D,
+  buildDeepSkyGalaxies3D,
   buildGalaxy3DScene,
   resolveLandmarkFromUserData,
   resolveMilkyWayHitFromUserData,
@@ -76,6 +77,7 @@ interface BlackHoleCanvas3DProps {
   selectedLandmarkId?: string | null;
   onSelectMilkyWayTarget?: (hit: MilkyWayHitResult | null) => void;
   onSelectExtragalacticLandmark?: (landmark: ExtragalacticLandmark | null) => void;
+  onEnterGalaxy?: (galaxyId: ScientificGalaxyId) => void;
 }
 
 interface SphericalCameraState {
@@ -225,19 +227,32 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   selectedLandmarkId = null,
   onSelectMilkyWayTarget,
   onSelectExtragalacticLandmark,
+  onEnterGalaxy,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [launchInclinationDeg, setLaunchInclinationDeg] = useState<number>(25);
+  const [dragMode3D, setDragMode3D] = useState<'orbit' | 'pan'>('orbit');
 
   const configRef = useRef(config);
   const selectedIdRef = useRef(selectedObjectId);
   const isTrackingRef = useRef(isTrackingSelected);
   const launchInclinationRef = useRef<number>(launchInclinationDeg);
+  const dragMode3DRef = useRef<'orbit' | 'pan'>(dragMode3D);
   const onLaunchBodyRef = useRef(onLaunchBody);
   const nebulaSpectralModeRef = useRef<NebulaSpectralMode>(nebulaSpectralMode);
   const onSelectMilkyWayTargetRef = useRef(onSelectMilkyWayTarget);
   const onSelectLandmarkRef = useRef(onSelectExtragalacticLandmark);
+  const onEnterGalaxyRef = useRef(onEnterGalaxy);
+  const onSelectObjectRef = useRef(onSelectObject);
+  const onStopTrackingRef = useRef(onStopTracking);
+  const onFpsUpdateRef = useRef(onFpsUpdate);
+  const onQualityUpdateRef = useRef(onQualityUpdate);
+  const onBlackHoleMergerRef = useRef(onBlackHoleMerger);
+  const onStellarCollisionRef = useRef(onStellarCollision);
+  const setObjectsRef = useRef(setObjects);
+  const setViewportRef = useRef(setViewport);
+  const lastSyncedZoomRef = useRef<number>(viewport.zoom);
   const galaxyBundleRef = useRef<Galaxy3DSceneBundle | null>(null);
   const simObjectsRef = useRef<CelestialObject[]>(objects);
   const trailPoolRef = useRef<TrailRingPool>(new TrailRingPool(MAX_TRAIL_LENGTH));
@@ -246,18 +261,36 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   const ejectaParticlesRef = useRef<StellarEjectaParticle[]>([]);
   const lastVersionRef = useRef<number>(objectsVersion);
 
+  const initialTargetX = -viewport.offset.x;
+  const initialTargetZ = -viewport.offset.y;
+  const initialRadius =
+    config.activeGalaxyId !== null
+      ? Math.max(24, Math.min(3600, 560 / Math.max(0.15, viewport.zoom)))
+      : Math.max(140, Math.min(12000, BASE_ZOOM_RADIUS / Math.max(0.08, viewport.zoom)));
+
   const camTargetStateRef = useRef<SphericalCameraState>({
     theta: PRESET_VIEWS[cameraPreset].theta,
     phi: PRESET_VIEWS[cameraPreset].phi,
-    radius: PRESET_VIEWS[cameraPreset].radius,
-    target: new THREE.Vector3(0, 0, 0),
+    radius: initialRadius,
+    target: new THREE.Vector3(initialTargetX, 0, initialTargetZ),
   });
   const camCurrentStateRef = useRef<SphericalCameraState>({
     theta: PRESET_VIEWS[cameraPreset].theta,
     phi: PRESET_VIEWS[cameraPreset].phi,
-    radius: PRESET_VIEWS[cameraPreset].radius,
-    target: new THREE.Vector3(0, 0, 0),
+    radius: initialRadius,
+    target: new THREE.Vector3(initialTargetX, 0, initialTargetZ),
   });
+  const pendingFocusKeyRef = useRef<string | null>(
+    selectedMilkyWaySystemId
+      ? `sys:${selectedMilkyWaySystemId}`
+      : selectedNebulaId
+        ? `neb:${selectedNebulaId}`
+        : selectedLandmarkId
+          ? `lm:${selectedLandmarkId}`
+          : null
+  );
+  const presetMountedRef = useRef(false);
+  const prevGalaxyIdRef = useRef<ScientificGalaxyId | null>(config.activeGalaxyId);
 
   useEffect(() => {
     configRef.current = config;
@@ -266,6 +299,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   useEffect(() => {
     selectedIdRef.current = selectedObjectId;
   }, [selectedObjectId]);
+
+  useEffect(() => {
+    dragMode3DRef.current = dragMode3D;
+  }, [dragMode3D]);
 
   useEffect(() => {
     isTrackingRef.current = isTrackingSelected;
@@ -294,10 +331,32 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     onSelectLandmarkRef.current = onSelectExtragalacticLandmark;
   }, [onSelectExtragalacticLandmark]);
 
+  useEffect(() => {
+    onEnterGalaxyRef.current = onEnterGalaxy;
+  }, [onEnterGalaxy]);
+
+  useEffect(() => {
+    onSelectObjectRef.current = onSelectObject;
+    onStopTrackingRef.current = onStopTracking;
+    onFpsUpdateRef.current = onFpsUpdate;
+    onQualityUpdateRef.current = onQualityUpdate;
+    onBlackHoleMergerRef.current = onBlackHoleMerger;
+    onStellarCollisionRef.current = onStellarCollision;
+    setObjectsRef.current = setObjects;
+    setViewportRef.current = setViewport;
+  }, [
+    onSelectObject,
+    onStopTracking,
+    onFpsUpdate,
+    onQualityUpdate,
+    onBlackHoleMerger,
+    onStellarCollision,
+    setObjects,
+    setViewport,
+  ]);
+
   // Smoothly fly 3D camera when selecting a Milky Way system, nebula, or extragalactic landmark
   useEffect(() => {
-    const bundle = galaxyBundleRef.current;
-    if (!bundle) return;
     const key = selectedMilkyWaySystemId
       ? `sys:${selectedMilkyWaySystemId}`
       : selectedNebulaId
@@ -305,23 +364,34 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         : selectedLandmarkId
           ? `lm:${selectedLandmarkId}`
           : null;
-    if (!key) return;
+    pendingFocusKeyRef.current = key;
+    const bundle = galaxyBundleRef.current;
+    if (!bundle || !key) return;
     const focus = bundle.focusPoints.get(key);
     if (focus) {
       camTargetStateRef.current.target.copy(focus.pos);
       camTargetStateRef.current.radius = focus.recommendedRadius;
       camTargetStateRef.current.phi = 0.92;
+      pendingFocusKeyRef.current = null;
     }
   }, [selectedMilkyWaySystemId, selectedNebulaId, selectedLandmarkId]);
 
-  // Frame full 3D galaxy nicely when entering galaxy mode
+  // Frame full 3D galaxy nicely only when newly entering a galaxy without an explicit target
   useEffect(() => {
-    if (config.activeGalaxyId !== null) {
-      camTargetStateRef.current.target.set(0, 0, 0);
-      camTargetStateRef.current.radius = 2400;
-      camTargetStateRef.current.phi = 0.88;
+    if (config.activeGalaxyId !== prevGalaxyIdRef.current) {
+      prevGalaxyIdRef.current = config.activeGalaxyId;
+      if (
+        config.activeGalaxyId !== null &&
+        !selectedMilkyWaySystemId &&
+        !selectedNebulaId &&
+        !selectedLandmarkId
+      ) {
+        camTargetStateRef.current.target.set(0, 0, 0);
+        camTargetStateRef.current.radius = 2400;
+        camTargetStateRef.current.phi = 0.88;
+      }
     }
-  }, [config.activeGalaxyId]);
+  }, [config.activeGalaxyId, selectedMilkyWaySystemId, selectedNebulaId, selectedLandmarkId]);
 
   // Sync external mutations (spawn, scenario load, burn, remove) into live physics ref
   useEffect(() => {
@@ -338,24 +408,26 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
   }, [objects, objectsVersion]);
 
   useEffect(() => {
+    if (!presetMountedRef.current) {
+      presetMountedRef.current = true;
+      return;
+    }
     const p = PRESET_VIEWS[cameraPreset];
     camTargetStateRef.current.theta = p.theta;
     camTargetStateRef.current.phi = p.phi;
     camTargetStateRef.current.radius = p.radius;
-    if (!isTrackingRef.current) {
+    if (!isTrackingRef.current && configRef.current.activeGalaxyId === null) {
       camTargetStateRef.current.target.set(0, 0, 0);
     }
   }, [cameraPreset, cameraResetSignal]);
 
-  const syncZoomToViewport = useCallback(
-    (radius: number) => {
-      const approxZoom = Math.max(0.08, Math.min(8, BASE_ZOOM_RADIUS / Math.max(80, radius)));
-      if (Math.abs(approxZoom - viewport.zoom) > 0.02) {
-        setViewport(prev => ({ ...prev, zoom: approxZoom }));
-      }
-    },
-    [setViewport, viewport.zoom]
-  );
+  const syncZoomToViewportRef = useRef((radius: number) => {
+    const approxZoom = Math.max(0.08, Math.min(8, BASE_ZOOM_RADIUS / Math.max(80, radius)));
+    if (Math.abs(approxZoom - lastSyncedZoomRef.current) > 0.02) {
+      lastSyncedZoomRef.current = approxZoom;
+      setViewportRef.current(prev => ({ ...prev, zoom: approxZoom }));
+    }
+  });
 
   useEffect(() => {
     const container = containerRef.current;
@@ -377,6 +449,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     glCanvas.style.display = 'block';
     glCanvas.style.width = '100%';
     glCanvas.style.height = '100%';
+    glCanvas.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(glCanvas);
 
@@ -395,7 +468,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       48,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       1,
-      40000
+      65000
     );
 
     // Scientific lighting for lit 3D planets & rings
@@ -404,6 +477,10 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const diskKeyLight = new THREE.PointLight(0xffc978, 3.2, 3200, 1.1);
     diskKeyLight.position.set(0, 24, 0);
     scene.add(diskKeyLight);
+    // Local stellar light that tracks the focused Milky Way system so planets have sunlit day/night sides
+    const galaxyStarLight = new THREE.PointLight(0xfff4d6, 3.6, 28, 1.05);
+    galaxyStarLight.visible = false;
+    scene.add(galaxyStarLight);
     const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
     rimLight.position.set(-450, 360, -320);
     scene.add(rimLight);
@@ -413,8 +490,14 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     // 1. Fullscreen GLSL Relativistic Schwarzschild Black Hole Raymarcher
     const initialRs = getSchwarzschildRadius(configRef.current.blackHoleMass);
     let lastBuiltRs = initialRs;
+    const isMobileGpu =
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
     let resolvedQuality: 'high' | 'balanced' | 'performance' =
-      configRef.current.qualityTier === 'auto' ? 'high' : configRef.current.qualityTier;
+      configRef.current.qualityTier === 'auto'
+        ? isMobileGpu
+          ? 'balanced'
+          : 'high'
+        : configRef.current.qualityTier;
 
     const raymarchUniforms = createBlackHoleRaymarchUniforms(
       initialRs,
@@ -629,7 +712,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     >();
     const velocityArrows = new Map<string, THREE.ArrowHelper>();
 
-    // 7. Dynamic 3D Volumetric Galaxy & Nebula Container (built on demand when activeGalaxyId != null)
+    // 7. 3D Deep-Sky Background Galaxies (visible when zooming out in 3D, clickable to enter)
+    const deepSkyGalaxies3D = buildDeepSkyGalaxies3D();
+    scene.add(deepSkyGalaxies3D.group);
+
+    // 8. Dynamic 3D Volumetric Galaxy & Nebula Container (built on demand when activeGalaxyId != null)
     const galaxyRootGroup = new THREE.Group();
     scene.add(galaxyRootGroup);
     let mountedGalaxyId: ScientificGalaxyId | null = null;
@@ -646,10 +733,27 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const bundle = buildGalaxy3DScene(nextGalaxyId, sharedRes, nebulaSpectralModeRef.current);
         galaxyBundleRef.current = bundle;
         galaxyRootGroup.add(bundle.group);
+        // Apply any queued focus target (e.g. switching 2D -> 3D at Solar System, or jumping to Helix / HR 8799)
+        const pendingKey = pendingFocusKeyRef.current;
+        if (pendingKey) {
+          const focus = bundle.focusPoints.get(pendingKey);
+          if (focus) {
+            camTargetStateRef.current.target.copy(focus.pos);
+            camTargetStateRef.current.radius = focus.recommendedRadius;
+            camTargetStateRef.current.phi = 0.92;
+            camCurrentStateRef.current.target.copy(focus.pos);
+            camCurrentStateRef.current.radius = focus.recommendedRadius;
+            pendingFocusKeyRef.current = null;
+          }
+        }
       }
     };
 
-    // Pointer interaction (Orbit / Pan / Zoom / Click-to-Select / 3D Inclined Drag-to-Launch)
+    // Pointer interaction (Orbit / Pan / Zoom / Multi-Touch Pinch / Click-to-Select / 3D Launch)
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let prevPinchDist = 0;
+    let prevPinchMidX = 0;
+    let prevPinchMidY = 0;
     let isDragging = false;
     let isLaunching3D = false;
     let dragButton = 0;
@@ -680,6 +784,23 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      glCanvas.setPointerCapture(e.pointerId);
+
+      // Two-finger pinch-to-zoom & pan on mobile/tablet
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        prevPinchDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        prevPinchMidX = (pts[0].x + pts[1].x) * 0.5;
+        prevPinchMidY = (pts[0].y + pts[1].y) * 0.5;
+        isDragging = false;
+        isLaunching3D = false;
+        launchArrow.visible = false;
+        launchPredLine.visible = false;
+        movedDistance = 999;
+        return;
+      }
+
       isDragging = true;
       dragButton = e.button;
       pointerDownX = e.clientX;
@@ -687,7 +808,6 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       lastX = e.clientX;
       lastY = e.clientY;
       movedDistance = 0;
-      glCanvas.setPointerCapture(e.pointerId);
 
       // Left-drag in Launch mode starts 3D inclined slingshot launch (only in Black Hole sandbox)
       if (
@@ -704,6 +824,42 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Two-finger pinch zoom + simultaneous two-finger pan
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const curDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const curMidX = (pts[0].x + pts[1].x) * 0.5;
+        const curMidY = (pts[0].y + pts[1].y) * 0.5;
+        const camTarget = camTargetStateRef.current;
+
+        if (prevPinchDist > 0) {
+          const minR = configRef.current.activeGalaxyId !== null ? 0.35 : 95;
+          const zoomRatio = prevPinchDist / curDist;
+          camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * zoomRatio));
+        }
+
+        const dxMid = curMidX - prevPinchMidX;
+        const dyMid = curMidY - prevPinchMidY;
+        if (Math.hypot(dxMid, dyMid) > 0.5) {
+          if (isTrackingRef.current) onStopTrackingRef.current();
+          const panScale = camTarget.radius * 0.0014;
+          const right = new THREE.Vector3();
+          const up = new THREE.Vector3();
+          camera.matrix.extractBasis(right, up, new THREE.Vector3());
+          camTarget.target.addScaledVector(right, -dxMid * panScale);
+          camTarget.target.addScaledVector(up, dyMid * panScale);
+        }
+
+        prevPinchDist = curDist;
+        prevPinchMidX = curMidX;
+        prevPinchMidY = curMidY;
+        return;
+      }
+
       if (!isDragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
@@ -756,8 +912,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       }
 
       const camTarget = camTargetStateRef.current;
-      if (dragButton === 2 || e.shiftKey) {
-        if (isTrackingRef.current) onStopTracking();
+      const isSwapDrag = dragButton === 2 || e.shiftKey;
+      const shouldPan =
+        dragButton === 1 || (dragMode3DRef.current === 'pan' ? !isSwapDrag : isSwapDrag);
+      if (shouldPan) {
+        if (isTrackingRef.current) onStopTrackingRef.current();
         const panScale = camTarget.radius * 0.0014;
         const right = new THREE.Vector3();
         const up = new THREE.Vector3();
@@ -771,13 +930,17 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (!isDragging) return;
-      isDragging = false;
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) {
+        prevPinchDist = 0;
+      }
       try {
         glCanvas.releasePointerCapture(e.pointerId);
       } catch {
         // Ignore if capture was already released
       }
+      if (!isDragging) return;
+      isDragging = false;
 
       if (isLaunching3D) {
         isLaunching3D = false;
@@ -826,9 +989,18 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const groups = Array.from(bodyRecords.values()).map(r => r.group);
         const hits = raycaster.intersectObjects(groups, true);
         if (hits.length > 0) {
-          onSelectObject(findBodyIdFromObject(hits[0].object));
+          onSelectObjectRef.current(findBodyIdFromObject(hits[0].object));
         } else {
-          onSelectObject(null);
+          // Check clickable 3D deep-sky galaxies (Milky Way, Andromeda, LMC, M33, M51, Sombrero)
+          const galHits = raycaster.intersectObjects(deepSkyGalaxies3D.pickables, false);
+          if (galHits.length > 0) {
+            const enterId = galHits[0].object.userData?.enterGalaxyId as ScientificGalaxyId | undefined;
+            if (enterId && onEnterGalaxyRef.current) {
+              onEnterGalaxyRef.current(enterId);
+              return;
+            }
+          }
+          onSelectObjectRef.current(null);
         }
       }
     };
@@ -836,17 +1008,50 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const camTarget = camTargetStateRef.current;
-      const factor = Math.exp(e.deltaY * 0.0011);
-      camTarget.radius = Math.max(95, Math.min(4800, camTarget.radius * factor));
+      const minR = configRef.current.activeGalaxyId !== null ? 0.35 : 95;
+      const factor = Math.exp(e.deltaY * 0.0012);
+      camTarget.radius = Math.max(minR, Math.min(14500, camTarget.radius * factor));
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
+    // Keyboard panning (Arrow keys / WASD) for smooth 3D left/right/up/down navigation
+    const pressedKeys = new Set<string>();
+    const PAN_KEYS = new Set([
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'KeyA',
+      'KeyD',
+      'KeyW',
+      'KeyS',
+    ]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (PAN_KEYS.has(e.code)) {
+        if (e.code.startsWith('Arrow')) e.preventDefault();
+        pressedKeys.add(e.code);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressedKeys.delete(e.code);
+    };
+    const onWindowBlur = () => {
+      pressedKeys.clear();
+    };
+
     glCanvas.addEventListener('pointerdown', onPointerDown);
     glCanvas.addEventListener('pointermove', onPointerMove);
     glCanvas.addEventListener('pointerup', onPointerUp);
+    glCanvas.addEventListener('pointercancel', onPointerUp);
     glCanvas.addEventListener('wheel', onWheel, { passive: false });
     glCanvas.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     const handleResize = () => {
       if (!container) return;
@@ -866,6 +1071,9 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     const tmpQuat = new THREE.Quaternion();
     const unitX = new THREE.Vector3(1, 0, 0);
     const tmpColor = new THREE.Color();
+    const tmpPanRight = new THREE.Vector3();
+    const tmpPanUp = new THREE.Vector3();
+    const tmpPanFwd = new THREE.Vector3();
 
     let rafId = 0;
     let lastFrameSec = 0;
@@ -903,11 +1111,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
           });
           simObjectsRef.current = result.objects;
           ejectaParticlesRef.current = result.ejectaParticles;
-          if (result.centralMergers.length > 0 && onBlackHoleMerger) {
-            result.centralMergers.forEach(m => onBlackHoleMerger(m.addedMass, m.name));
+          if (result.centralMergers.length > 0 && onBlackHoleMergerRef.current) {
+            result.centralMergers.forEach(m => onBlackHoleMergerRef.current?.(m.addedMass, m.name));
           }
-          if (result.stellarCollisionNotices.length > 0 && onStellarCollision) {
-            result.stellarCollisionNotices.forEach(ev => onStellarCollision(ev));
+          if (result.stellarCollisionNotices.length > 0 && onStellarCollisionRef.current) {
+            result.stellarCollisionNotices.forEach(ev => onStellarCollisionRef.current?.(ev));
           }
         }
         accumulator -= FIXED_STEP;
@@ -933,6 +1141,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       ensureGalaxyMounted(cfg.activeGalaxyId);
 
       const isWireframe = cfg.renderMode === 'wireframe';
+      deepSkyGalaxies3D.group.visible = !inGalaxyMode;
       funnelLines.visible = !inGalaxyMode && cfg.showGrid;
       refRingsGroup.visible = !inGalaxyMode && cfg.showReferenceRings;
       photonShellMesh.visible = !inGalaxyMode && (cfg.showReferenceRings || isWireframe);
@@ -944,9 +1153,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       horizonMat.colorWrite = isWireframe;
       raymarchQuad.visible = !inGalaxyMode && !isWireframe;
 
-      // Animate 3D galaxy exoplanet orbits & gentle galactic rotation when in galaxy mode
+      // Animate 3D galaxy exoplanet orbits, axial spins & local host-star sunlight when in galaxy mode
+      galaxyStarLight.visible = inGalaxyMode;
+      diskKeyLight.visible = !inGalaxyMode;
       if (inGalaxyMode && galaxyBundleRef.current) {
         const bundle = galaxyBundleRef.current;
+        const spinDt = cfg.isPaused ? 0 : frameDt * Math.max(0.25, cfg.timeScale);
         for (const orb of bundle.planetOrbits) {
           const ang = orb.phase + nowSec * orb.speed * (cfg.isPaused ? 0 : Math.max(0.2, cfg.timeScale));
           orb.mesh.position.set(
@@ -954,7 +1166,31 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
             orb.center.y,
             orb.center.z + Math.sin(ang) * orb.orbitR
           );
+          if (orb.spinMesh && spinDt > 0) {
+            orb.spinMesh.rotation.y += spinDt * 0.65;
+          }
         }
+        if (spinDt > 0) {
+          for (const starMesh of bundle.starSpinMeshes) {
+            starMesh.rotation.y += spinDt * 0.18;
+          }
+        }
+        // Fade distant galactic beacon halos cleanly when zooming into planetary scale
+        const beaconAlpha = Math.max(0, Math.min(0.85, (camCurrentStateRef.current.radius - 16) / 60));
+        for (const bhSprite of bundle.beaconHalos) {
+          bhSprite.visible = beaconAlpha > 0.02;
+          bhSprite.material.opacity = beaconAlpha;
+        }
+        // Position local sunlight at the focused host star so planets show realistic day/night sides
+        galaxyStarLight.position.copy(camCurrentStateRef.current.target);
+        galaxyStarLight.position.y += 0.15;
+      }
+
+      // Dynamic camera near-plane so close-up 3D planets never clip while keeping deep-sky depth precision
+      const desiredNear = inGalaxyMode && camCurrentStateRef.current.radius < 35 ? 0.04 : 1.0;
+      if (Math.abs(camera.near - desiredNear) > 0.01) {
+        camera.near = desiredNear;
+        camera.updateProjectionMatrix();
       }
 
       // Inclined Launch Plane visual reticle when in launch mode
@@ -989,6 +1225,24 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       // Smoothly damp spherical camera toward target
       const cur = camCurrentStateRef.current;
       const tgt = camTargetStateRef.current;
+
+      // Apply continuous keyboard panning (WASD / Arrow keys)
+      if (pressedKeys.size > 0) {
+        let panX = 0;
+        let panY = 0;
+        if (pressedKeys.has('ArrowLeft') || pressedKeys.has('KeyA')) panX -= 1;
+        if (pressedKeys.has('ArrowRight') || pressedKeys.has('KeyD')) panX += 1;
+        if (pressedKeys.has('ArrowUp') || pressedKeys.has('KeyW')) panY += 1;
+        if (pressedKeys.has('ArrowDown') || pressedKeys.has('KeyS')) panY -= 1;
+        if (panX !== 0 || panY !== 0) {
+          if (isTrackingRef.current) onStopTrackingRef.current();
+          const panSpeed = tgt.radius * 0.85 * frameDt;
+          camera.matrix.extractBasis(tmpPanRight, tmpPanUp, tmpPanFwd);
+          tgt.target.addScaledVector(tmpPanRight, panX * panSpeed);
+          tgt.target.addScaledVector(tmpPanUp, panY * panSpeed);
+        }
+      }
+
       const damp = 1 - Math.exp(-frameDt * 9.5);
       cur.theta += (tgt.theta - cur.theta) * damp;
       cur.phi += (tgt.phi - cur.phi) * damp;
@@ -1007,11 +1261,12 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       raymarchUniforms.uInvProj.value.copy(camera.projectionMatrixInverse);
       raymarchUniforms.uCamWorld.value.copy(camera.matrixWorld);
 
-      // Sync 3D textured bodies, tidal spaghettification, trails, and velocity arrows
+      // Sync 3D textured bodies, tidal spaghettification, trails, and velocity arrows (sandbox only)
       const activeIds = new Set<string>();
       let selectedPos: THREE.Vector3 | null = null;
       let selectedRadius = 10;
 
+      if (!inGalaxyMode) {
       for (let i = 0; i < liveObjects.length; i++) {
         const obj = liveObjects[i];
         activeIds.add(obj.id);
@@ -1276,6 +1531,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         (ejectaGeom.attributes.color as THREE.BufferAttribute).needsUpdate = true;
         ejectaGeom.setDrawRange(0, eCount);
       }
+      }
 
       // Selection reticle facing camera
       if (!inGalaxyMode && selectedPos) {
@@ -1295,7 +1551,7 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         const measuredFps = Math.round((fpsCounter * 1000) / (nowMs - lastFpsMs));
         fpsCounter = 0;
         lastFpsMs = nowMs;
-        if (onFpsUpdate) onFpsUpdate(measuredFps);
+        if (onFpsUpdateRef.current) onFpsUpdateRef.current(measuredFps);
 
         const nextQ: 'high' | 'balanced' | 'performance' =
           cfg.qualityTier !== 'auto'
@@ -1307,16 +1563,18 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
                 : 'performance';
         if (nextQ !== resolvedQuality) {
           resolvedQuality = nextQ;
-          if (onQualityUpdate) onQualityUpdate(nextQ);
+          if (onQualityUpdateRef.current) onQualityUpdateRef.current(nextQ);
           handleResize();
         }
       }
 
-      // 10 Hz HUD telemetry sync
+      // 10 Hz HUD telemetry sync (skip sandbox object clones when paused or in galaxy mode)
       if (nowMs - lastHudSyncMs >= 100) {
         lastHudSyncMs = nowMs;
-        setObjects([...simObjectsRef.current]);
-        syncZoomToViewport(cur.radius);
+        if (!inGalaxyMode && !cfg.isPaused) {
+          setObjectsRef.current([...simObjectsRef.current]);
+        }
+        syncZoomToViewportRef.current(cur.radius);
       }
     };
 
@@ -1325,9 +1583,13 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       glCanvas.removeEventListener('pointerdown', onPointerDown);
       glCanvas.removeEventListener('pointermove', onPointerMove);
       glCanvas.removeEventListener('pointerup', onPointerUp);
+      glCanvas.removeEventListener('pointercancel', onPointerUp);
       glCanvas.removeEventListener('wheel', onWheel);
       glCanvas.removeEventListener('contextmenu', onContextMenu);
       glCanvas.removeEventListener('webglcontextlost', handleContextLost);
@@ -1374,19 +1636,11 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         galaxyBundleRef.current.dispose();
         galaxyBundleRef.current = null;
       }
+      deepSkyGalaxies3D.dispose();
       disposeShared3DResources(sharedRes);
       renderer.dispose();
     };
-  }, [
-    onBlackHoleMerger,
-    onFpsUpdate,
-    onQualityUpdate,
-    onSelectObject,
-    onStellarCollision,
-    onStopTracking,
-    setObjects,
-    syncZoomToViewport,
-  ]);
+  }, []);
 
   const rs = getSchwarzschildRadius(config.blackHoleMass);
   const ps = getPhotonSphereRadius(rs);
@@ -1398,12 +1652,22 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
       <div
         ref={containerRef}
         className={`w-full h-full ${
-          isLaunchMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+          isLaunchMode
+            ? 'cursor-crosshair'
+            : dragMode3D === 'pan'
+              ? 'cursor-move'
+              : 'cursor-grab active:cursor-grabbing'
         }`}
       />
 
       {/* 3D Camera Angle Presets & Inclined 3D Launch Controls */}
-      <div className="absolute left-3 bottom-24 z-30 flex flex-col gap-1.5 pointer-events-auto">
+      <div
+        className={`absolute left-2 sm:left-3 z-20 sm:z-30 flex flex-col gap-1.5 pointer-events-auto max-w-[calc(100vw-1rem)] ${
+          config.activeGalaxyId !== null
+            ? 'bottom-44 sm:bottom-44'
+            : 'bottom-16 sm:bottom-24'
+        }`}
+      >
         {isLaunchMode && (
           <div className="bg-cyan-950/88 backdrop-blur-xl border border-cyan-500/50 rounded-xl px-3 py-2 shadow-2xl flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3 text-[10px] font-mono">
@@ -1449,13 +1713,45 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
         )}
 
         <div className="bg-slate-950/85 backdrop-blur-xl border border-slate-800/90 rounded-xl px-2.5 py-2 shadow-2xl flex flex-col gap-1.5">
-          <div className="text-[9px] font-mono uppercase tracking-wider text-cyan-300/90 flex items-center justify-between gap-3">
-            <span>3D Camera Angle</span>
-            <span className="text-slate-500">
+          <div className="text-[9px] font-mono uppercase tracking-wider text-cyan-300/90 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span>3D Camera</span>
+              <div
+                className="inline-flex rounded-md border border-slate-700/80 bg-slate-900/90 p-0.5"
+                role="group"
+                aria-label="3D Drag Mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => setDragMode3D('orbit')}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition ${
+                    dragMode3D === 'orbit'
+                      ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Left-drag / 1-finger rotates 3D space"
+                >
+                  Orbit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDragMode3D('pan')}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono transition ${
+                    dragMode3D === 'pan'
+                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Left-drag / 1-finger pans left, right, up, and down"
+                >
+                  Pan
+                </button>
+              </div>
+            </div>
+            <span className="text-slate-500 hidden sm:inline">
               Rs {rs.toFixed(0)} · PS {ps.toFixed(0)} · ISCO {isco.toFixed(0)}
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 flex-wrap">
             {(
               [
                 { id: 'inclined', label: 'Inclined 35°' },
@@ -1477,8 +1773,15 @@ const BlackHoleCanvas3D: React.FC<BlackHoleCanvas3DProps> = ({
               </button>
             ))}
           </div>
-          <div className="text-[9px] font-mono text-slate-400">
-            Drag: Orbit · Shift/Right-Drag: Pan · Scroll: Zoom · Click: Inspect Body
+          <div className="hidden sm:block text-[9px] font-mono text-slate-400">
+            {dragMode3D === 'pan'
+              ? 'Drag / WASD / Arrows: Pan · Right/Shift-Drag: Orbit · Scroll: Zoom'
+              : 'Drag: Orbit · Right/Middle/Shift-Drag or WASD/Arrows: Pan · Scroll: Zoom'}
+          </div>
+          <div className="sm:hidden text-[9px] font-mono text-slate-400">
+            {dragMode3D === 'pan'
+              ? '1-Finger: Pan · Pinch: Zoom · 2-Finger: Pan · Tap: Inspect'
+              : '1-Finger: Orbit · Pinch: Zoom · 2-Finger: Pan · Tap: Inspect'}
           </div>
         </div>
       </div>

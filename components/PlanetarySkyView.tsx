@@ -915,6 +915,68 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({
     fovDegRef.current = Math.max(36, Math.min(102, fovDegRef.current + e.deltaY * 0.04));
   };
 
+  const pinchDistRef = useRef<number | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      isDraggingRef.current = false;
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      pinchDistRef.current = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      return;
+    }
+    if (e.touches.length === 1) {
+      pinchDistRef.current = null;
+      isDraggingRef.current = true;
+      didDragRef.current = false;
+      lastPointerRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchDistRef.current !== null) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const delta = pinchDistRef.current - dist;
+      fovDegRef.current = Math.max(36, Math.min(102, fovDegRef.current + delta * 0.16));
+      pinchDistRef.current = dist;
+      return;
+    }
+    if (e.touches.length === 1 && isDraggingRef.current) {
+      const t = e.touches[0];
+      const dx = t.clientX - lastPointerRef.current.x;
+      const dy = t.clientY - lastPointerRef.current.y;
+      if (Math.hypot(dx, dy) > 5) didDragRef.current = true;
+      const sens = (fovDegRef.current / 74) * 0.0044;
+      viewAzRef.current = (viewAzRef.current - dx * sens + Math.PI * 2) % (Math.PI * 2);
+      viewAltRef.current = Math.max(-0.12, Math.min(1.42, viewAltRef.current + dy * sens));
+      lastPointerRef.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length < 2) pinchDistRef.current = null;
+    if (e.touches.length > 0) return;
+    if (!didDragRef.current && canvasRef.current && e.changedTouches.length > 0) {
+      const t = e.changedTouches[0];
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mx = t.clientX - rect.left;
+      const my = t.clientY - rect.top;
+      let best: HitItem | null = null;
+      let bestD = Infinity;
+      for (const item of hitItemsRef.current) {
+        const d = Math.hypot(mx - item.sx, my - item.sy);
+        if (d <= item.r + 12 && d < bestD) {
+          bestD = d;
+          best = item;
+        }
+      }
+      setInspected(best ? best.target : null);
+    }
+    isDraggingRef.current = false;
+  };
+
   const formatSolarTime = (hr: number) => {
     const hInt = Math.floor(hr) % 24;
     const mInt = Math.floor((hr - Math.floor(hr)) * 60);
@@ -936,8 +998,12 @@ const PlanetarySkyView: React.FC<PlanetarySkyViewProps> = ({
         onMouseLeave={() => {
           isDraggingRef.current = false;
         }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onWheel={handleWheel}
-        className="block w-full h-full"
+        className="block w-full h-full touch-none"
       />
 
       {/* Top Compass Strip & Planet Sky Header */}

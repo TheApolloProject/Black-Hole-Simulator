@@ -15,10 +15,15 @@ import {
   MappedNebula,
   NebulaSpectralMode,
 } from './nebulaCatalog';
-import { Shared3DResources } from './celestial3DFactory';
+import {
+  createRingMesh,
+  getOrCreateSurfaceTexture,
+  Shared3DResources,
+} from './celestial3DFactory';
 
 export interface Galaxy3DPlanetOrbit {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  spinMesh?: THREE.Mesh;
   center: THREE.Vector3;
   orbitR: number;
   speed: number;
@@ -39,6 +44,8 @@ export interface Galaxy3DSceneBundle {
   pickables: THREE.Object3D[];
   nebulaEntries: Galaxy3DNebulaEntry[];
   planetOrbits: Galaxy3DPlanetOrbit[];
+  starSpinMeshes: THREE.Mesh[];
+  beaconHalos: THREE.Sprite[];
   focusPoints: Map<string, { pos: THREE.Vector3; recommendedRadius: number }>;
   dispose: () => void;
 }
@@ -78,11 +85,11 @@ export function applyNebulaSpectralMode3D(
     const colAttr = entry.gasPoints.geometry.attributes.color as THREE.BufferAttribute;
     colAttr.array = isIr ? entry.irColors : entry.opticalColors;
     colAttr.needsUpdate = true;
-    (entry.gasPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.72 : 0.88;
+    (entry.gasPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.30 : 0.36;
     // In JWST Infrared, dust turns translucent and embedded newborn protostars blaze brightly
     entry.protostarPoints.visible = true;
-    (entry.protostarPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.98 : 0.28;
-    (entry.protostarPoints.material as THREE.PointsMaterial).size = isIr ? 9.5 : 4.5;
+    (entry.protostarPoints.material as THREE.PointsMaterial).opacity = isIr ? 0.92 : 0.24;
+    (entry.protostarPoints.material as THREE.PointsMaterial).size = isIr ? 5.5 : 3.0;
   }
 }
 
@@ -95,12 +102,12 @@ function buildVolumetricNebula3D(
   group.position.copy(basePos);
 
   const rand = mulberry32(nebula.seed * 73 + 17);
-  const cloudCount = 260;
+  const cloudCount = 110;
   const positions = new Float32Array(cloudCount * 3);
   const opticalColors = new Float32Array(cloudCount * 3);
   const irColors = new Float32Array(cloudCount * 3);
 
-  const span = Math.max(26, nebula.visualRadius * 22);
+  const span = Math.max(18, nebula.visualRadius * 15);
   const optPrimary = new THREE.Color(nebula.color || '#2dd4bf');
   const optSecondary =
     nebula.archetype === 'pillars'
@@ -174,11 +181,11 @@ function buildVolumetricNebula3D(
   gasGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   gasGeom.setAttribute('color', new THREE.BufferAttribute(opticalColors, 3));
   const gasMat = new THREE.PointsMaterial({
-    size: 24,
+    size: 11,
     map: sharedRes.glowTexture,
     vertexColors: true,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.36,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -248,6 +255,8 @@ export function buildGalaxy3DScene(
   const pickables: THREE.Object3D[] = [];
   const nebulaEntries: Galaxy3DNebulaEntry[] = [];
   const planetOrbits: Galaxy3DPlanetOrbit[] = [];
+  const starSpinMeshes: THREE.Mesh[] = [];
+  const beaconHalos: THREE.Sprite[] = [];
   const focusPoints = new Map<string, { pos: THREE.Vector3; recommendedRadius: number }>();
 
   // 1. 3D Volumetric Galaxy Star Cloud (5,400 stars with 3D bulge, bar, spiral arms & disk warp)
@@ -352,11 +361,11 @@ export function buildGalaxy3DScene(
   galaxyGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   galaxyGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const galaxyMat = new THREE.PointsMaterial({
-    size: 16,
+    size: 8.5,
     map: sharedRes.glowTexture,
     vertexColors: true,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -378,73 +387,175 @@ export function buildGalaxy3DScene(
   group.add(coreSprite);
 
   // 2. Milky Way Mapped Star Systems, Confirmed 3D Exoplanets & 3D Volumetric Nebulae
+  // Uses true 2D-matched planetary scale (SYSTEM_SCALE = 2.0 -> Solar System radius ~2.92u
+  // vs ~40.5u to Proxima Centauri) so neighboring stars NEVER intrude into planetary orbits.
   if (galaxyId === 'milky_way') {
-    for (const sys of MAPPED_MILKY_WAY_SYSTEMS) {
-      const sysPos = new THREE.Vector3(sys.pos.x, 8, sys.pos.y);
-      focusPoints.set(`sys:${sys.id}`, { pos: sysPos.clone(), recommendedRadius: 85 });
+    const SYSTEM_SCALE = 2.0;
+    MAPPED_MILKY_WAY_SYSTEMS.forEach((sys, sysIdx) => {
+      // Realistic 3D galactic disk thickness offset (Sol sits on galactic plane y = 0)
+      const galacticY = sys.id === 'mw-sol' ? 0 : (((sysIdx * 37) % 29) - 14) * 1.1;
+      const sysPos = new THREE.Vector3(sys.pos.x, galacticY, sys.pos.y);
+      const starR = Math.max(0.14, Math.min(0.28, 0.19 * Math.cbrt(Math.max(0.1, sys.massSolar))));
+      const maxOrbitR =
+        sys.planets.length > 0
+          ? Math.max(...sys.planets.map(p => p.visualOrbitR * SYSTEM_SCALE))
+          : 0.6;
+      focusPoints.set(`sys:${sys.id}`, {
+        pos: sysPos.clone(),
+        recommendedRadius: sys.planets.length > 0 ? Math.max(2.6, maxOrbitR * 1.95) : 2.2,
+      });
 
       const sysGroup = new THREE.Group();
       sysGroup.position.copy(sysPos);
 
-      // Clickable Star Core
+      // Realistic procedural convective photosphere texture for the host star
+      const starTex = getOrCreateSurfaceTexture(
+        sys.starPresetKey || sys.spectralType || 'STAR',
+        sys.starColor || '#fde68a',
+        true,
+        sharedRes.surfaceTextures
+      );
       const starMesh = new THREE.Mesh(
         sharedRes.sphereGeom,
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(sys.starColor || '#fde68a') })
+        new THREE.MeshBasicMaterial({ map: starTex, color: 0xffffff })
       );
-      starMesh.scale.setScalar(6.5);
+      starMesh.scale.setScalar(starR);
       starMesh.userData = { mwSystemId: sys.id };
       sysGroup.add(starMesh);
       pickables.push(starMesh);
+      starSpinMeshes.push(starMesh);
 
-      // Beacon Halo Sprite
-      const halo = new THREE.Sprite(
+      // Local stellar corona scaled tightly to the physical star radius
+      const corona = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: sharedRes.glowTexture,
-          color: new THREE.Color(sys.starColor || '#38bdf8'),
+          color: new THREE.Color(sys.starColor || '#fde68a'),
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const coronaSize = starR * 4.5;
+      corona.scale.set(coronaSize, coronaSize, 1);
+      sysGroup.add(corona);
+
+      // Distant galactic-scale beacon halo (fades out automatically when zoomed into a system)
+      const beaconHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: sharedRes.glowTexture,
+          color: new THREE.Color(sys.starColor || '#fde68a'),
           transparent: true,
           opacity: 0.85,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      halo.scale.set(28, 28, 1);
-      sysGroup.add(halo);
+      beaconHalo.scale.set(14, 14, 1);
+      sysGroup.add(beaconHalo);
+      beaconHalos.push(beaconHalo);
 
-      // Orbiting 3D Confirmed Exoplanets around this mapped star
-      sys.planets.forEach((pl: MappedExoplanet, pIdx: number) => {
-        const orbitR = 14 + pIdx * 8.5;
+      // Invisible pick sphere for easy clicking from galactic overview scale
+      const pickStar = new THREE.Mesh(
+        sharedRes.sphereGeom,
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      pickStar.scale.setScalar(2.6);
+      pickStar.userData = { mwSystemId: sys.id };
+      sysGroup.add(pickStar);
+      pickables.push(pickStar);
+
+      // Orbiting 3D Confirmed Exoplanets with realistic procedural textures, rings & atmospheres
+      sys.planets.forEach((pl: MappedExoplanet) => {
+        const orbitR = pl.visualOrbitR * SYSTEM_SCALE;
         const ring = createOrbitRing3D(
           orbitR,
           pl.habitableZone ? 0x34d399 : 0x38bdf8,
-          pl.habitableZone ? 0.55 : 0.3
+          pl.habitableZone ? 0.55 : 0.26
         );
         sysGroup.add(ring);
 
+        const planetNode = new THREE.Group();
+        const planetR = Math.max(0.052, Math.min(0.155, pl.visualRadius * 3.1));
+        planetNode.scale.setScalar(planetR);
+
+        const preset = (pl.presetKey || pl.name || 'PLANET').toUpperCase();
+        const pTex = getOrCreateSurfaceTexture(
+          preset,
+          pl.color || '#60a5fa',
+          false,
+          sharedRes.surfaceTextures
+        );
         const pMesh = new THREE.Mesh(
           sharedRes.sphereGeom,
           new THREE.MeshStandardMaterial({
-            color: new THREE.Color(pl.color || '#60a5fa'),
-            roughness: 0.55,
+            map: pTex,
+            roughness: 0.65,
+            metalness: 0.06,
             emissive: new THREE.Color(pl.color || '#60a5fa'),
-            emissiveIntensity: 0.32,
+            emissiveIntensity: 0.16,
           })
         );
-        pMesh.scale.setScalar(Math.max(2.6, Math.min(4.8, pl.visualRadius * 1.8)));
         pMesh.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
-        sysGroup.add(pMesh);
+        planetNode.add(pMesh);
         pickables.push(pMesh);
 
+        // Tilted planetary ring systems for Saturn & Uranus
+        if (preset.includes('SATURN')) {
+          const satRing = createRingMesh(1.38, 2.42, sharedRes.saturnRingTexture, 0.46);
+          satRing.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
+          planetNode.add(satRing);
+        } else if (preset.includes('URANUS')) {
+          const urRing = createRingMesh(1.42, 1.92, sharedRes.uranusRingTexture, 1.35);
+          urRing.userData = { mwSystemId: sys.id, mwPlanetId: pl.id };
+          planetNode.add(urRing);
+        }
+
+        // Subtle atmospheric Fresnel rim halo for worlds with atmospheres
+        const hasAtmosphere =
+          preset.includes('EARTH') ||
+          preset.includes('VENUS') ||
+          preset.includes('NEPTUNE') ||
+          preset.includes('URANUS') ||
+          preset.includes('MARS') ||
+          pl.habitableZone;
+        if (hasAtmosphere) {
+          const atmoColor = preset.includes('EARTH')
+            ? 0x60a5fa
+            : preset.includes('VENUS')
+              ? 0xfbbf24
+              : preset.includes('MARS')
+                ? 0xf97316
+                : 0x38bdf8;
+          const atmoMesh = new THREE.Mesh(
+            sharedRes.sphereGeom,
+            new THREE.MeshBasicMaterial({
+              color: atmoColor,
+              transparent: true,
+              opacity: 0.24,
+              side: THREE.BackSide,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          atmoMesh.scale.setScalar(1.14);
+          planetNode.add(atmoMesh);
+        }
+
+        sysGroup.add(planetNode);
+
         planetOrbits.push({
-          mesh: pMesh,
+          mesh: planetNode,
+          spinMesh: pMesh,
           center: new THREE.Vector3(0, 0, 0),
           orbitR,
-          speed: 0.45 / Math.sqrt(Math.max(0.2, orbitR / 14)),
+          speed: 0.36 / Math.sqrt(Math.max(0.18, orbitR)),
           phase: pl.initialPhase,
         });
       });
 
       group.add(sysGroup);
-    }
+    });
 
     // 3D Volumetric Mapped Nebulae (Pillars of Creation, Orion M42, Carina, Crab, etc.)
     for (const neb of MAPPED_MILKY_WAY_NEBULAE) {
@@ -454,7 +565,7 @@ export function buildGalaxy3DScene(
       nebulaEntries.push(built.entry);
       focusPoints.set(`neb:${neb.id}`, {
         pos: new THREE.Vector3(neb.pos.x, 10, neb.pos.y),
-        recommendedRadius: 115,
+        recommendedRadius: 48,
       });
     }
     applyNebulaSpectralMode3D(nebulaEntries, spectralMode);
@@ -521,6 +632,8 @@ export function buildGalaxy3DScene(
     pickables,
     nebulaEntries,
     planetOrbits,
+    starSpinMeshes,
+    beaconHalos,
     focusPoints,
     dispose,
   };
@@ -557,4 +670,204 @@ export function resolveLandmarkFromUserData(
   return (
     SCIENTIFIC_GALAXIES[galaxyId].landmarks.find(l => l.id === userData.landmarkId) ?? null
   );
+}
+
+export interface DeepSkyGalaxies3DBundle {
+  group: THREE.Group;
+  pickables: THREE.Object3D[];
+  dispose: () => void;
+}
+
+function createProceduralGalaxyTexture(
+  seed: number,
+  armCount: number,
+  pitch: number,
+  barStrength: number,
+  coreRgb: [number, number, number],
+  armRgb: [number, number, number],
+  h2Richness: number
+): THREE.CanvasTexture {
+  const size = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return new THREE.CanvasTexture(canvas);
+
+  const half = size / 2;
+  const rand = mulberry32(seed * 97 + 13);
+
+  // Soft golden galactic bulge & outer halo glow
+  const coreGrad = ctx.createRadialGradient(half, half, 0, half, half, half * 0.46);
+  coreGrad.addColorStop(0.0, `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},0.98)`);
+  coreGrad.addColorStop(0.32, `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},0.48)`);
+  coreGrad.addColorStop(0.7, `rgba(${armRgb[0]},${armRgb[1]},${armRgb[2]},0.12)`);
+  coreGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = coreGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Optional central galactic bar
+  if (barStrength > 0.25) {
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.scale(1.65, 0.42);
+    const barGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, half * 0.28);
+    barGrad.addColorStop(0, `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},0.7)`);
+    barGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = barGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, half * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Logarithmic spiral arms with star-forming knots
+  const dots = 1100;
+  for (let i = 0; i < dots; i++) {
+    const arm = i % Math.max(1, armCount);
+    const t = Math.pow(rand(), 0.72);
+    const r = half * (0.1 + t * 0.84);
+    const baseAngle = (arm / Math.max(1, armCount)) * Math.PI * 2;
+    const spiral = Math.log(Math.max(1.0, r / 6)) / Math.max(0.16, pitch);
+    const jitter = (rand() - 0.5) * (0.38 + t * 0.65);
+    const ang = baseAngle + spiral + jitter;
+    const x = half + Math.cos(ang) * r;
+    const y = half + Math.sin(ang) * r;
+
+    const isH2 = rand() < h2Richness * 0.09 && Math.abs(jitter) < 0.25;
+    const alpha = (1 - t * 0.78) * (0.28 + rand() * 0.55);
+    const rad = isH2 ? 1.8 + rand() * 1.4 : 0.9 + rand() * 1.6;
+    ctx.fillStyle = isH2
+      ? `rgba(244,114,182,${alpha.toFixed(2)})`
+      : `rgba(${Math.round(coreRgb[0] * (1 - t) + armRgb[0] * t)},${Math.round(
+          coreRgb[1] * (1 - t) + armRgb[1] * t
+        )},${Math.round(coreRgb[2] * (1 - t) + armRgb[2] * t)},${alpha.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds 3D deep-sky background galaxies distributed spherically around the central
+ * black hole (visible when zooming out in 3D), including all 6 interactive scientific
+ * galaxies (Milky Way, Andromeda M31, LMC, Triangulum M33, Whirlpool M51, Sombrero M104)
+ * that can be clicked/tapped directly in 3D to dive into their volumetric observatories.
+ */
+export function buildDeepSkyGalaxies3D(): DeepSkyGalaxies3DBundle {
+  const group = new THREE.Group();
+  const pickables: THREE.Object3D[] = [];
+  const textures: THREE.CanvasTexture[] = [];
+  const sharedPlaneGeom = new THREE.PlaneGeometry(1, 1);
+
+  const scientificPlacements: Record<
+    ScientificGalaxyId,
+    { pos: [number, number, number]; size: number; tilt: [number, number, number] }
+  > = {
+    milky_way: { pos: [-2400, 420, 1850], size: 1180, tilt: [1.05, 0.2, 0.35] },
+    andromeda: { pos: [2950, 780, -2100], size: 1380, tilt: [1.22, -0.35, 0.52] },
+    lmc: { pos: [-1900, -680, -2250], size: 780, tilt: [0.85, 0.4, -0.25] },
+    triangulum: { pos: [2450, -520, 2650], size: 920, tilt: [0.65, -0.2, 0.4] },
+    whirlpool: { pos: [650, 1450, -3700], size: 1060, tilt: [0.42, 0.15, -0.3] },
+    sombrero: { pos: [-3550, -340, -620], size: 1120, tilt: [1.46, 0.12, 0.24] },
+  };
+
+  // 1. Six Interactive Scientific Galaxies (clickable to enter 3D Galaxy Observatory)
+  (Object.keys(scientificPlacements) as ScientificGalaxyId[]).forEach(galId => {
+    const meta = SCIENTIFIC_GALAXIES[galId];
+    const pl = scientificPlacements[galId];
+    const m = meta.morphology;
+    const tex = createProceduralGalaxyTexture(
+      m.seed,
+      m.armCount,
+      m.pitch,
+      m.barStrength,
+      m.coreRgb,
+      m.armRgb,
+      m.h2Richness
+    );
+    textures.push(tex);
+
+    const galHolder = new THREE.Group();
+    galHolder.position.set(pl.pos[0], pl.pos[1], pl.pos[2]);
+    galHolder.rotation.set(pl.tilt[0], pl.tilt[1], pl.tilt[2]);
+
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(sharedPlaneGeom, mat);
+    mesh.scale.setScalar(pl.size);
+    mesh.userData = { enterGalaxyId: galId };
+    galHolder.add(mesh);
+    pickables.push(mesh);
+
+    // Subtle scientific target ring so users recognize clickable galaxies when zoomed out
+    const ring = createOrbitRing3D(pl.size * 0.48, galId === 'milky_way' ? 0x38bdf8 : 0xfbbf24, 0.28);
+    ring.rotation.x = Math.PI / 2;
+    galHolder.add(ring);
+
+    group.add(galHolder);
+  });
+
+  // 2. 18 Surrounding Deep-Sky Field Galaxies distributed evenly in 3D space
+  const rand = mulberry32(90210);
+  const bgTextures: THREE.CanvasTexture[] = [
+    createProceduralGalaxyTexture(301, 2, 0.24, 0.5, [255, 228, 178], [132, 178, 255], 0.6),
+    createProceduralGalaxyTexture(409, 4, 0.28, 0.1, [255, 214, 154], [164, 194, 255], 0.4),
+    createProceduralGalaxyTexture(521, 2, 0.34, 0.7, [255, 236, 198], [218, 186, 148], 0.2),
+  ];
+  textures.push(...bgTextures);
+
+  for (let i = 0; i < 18; i++) {
+    // Golden-angle Fibonacci sphere distribution for even 3D deep-sky coverage
+    const yNorm = 1 - (i / 17) * 2;
+    const radiusAtY = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+    const theta = i * 2.3999632 + rand() * 0.35;
+    const dist = 4200 + rand() * 5800;
+
+    const px = Math.cos(theta) * radiusAtY * dist;
+    const py = yNorm * dist * 0.78;
+    const pz = Math.sin(theta) * radiusAtY * dist;
+
+    const tex = bgTextures[i % bgTextures.length];
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.62 + rand() * 0.25,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(sharedPlaneGeom, mat);
+    mesh.position.set(px, py, pz);
+    mesh.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+    const sz = 520 + rand() * 740;
+    mesh.scale.setScalar(sz);
+    group.add(mesh);
+  }
+
+  const dispose = () => {
+    sharedPlaneGeom.dispose();
+    textures.forEach(t => t.dispose());
+    group.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        (child.material as THREE.Material).dispose();
+      } else if (child instanceof THREE.LineLoop) {
+        child.geometry.dispose();
+        (child.material as THREE.Material).dispose();
+      }
+    });
+  };
+
+  return { group, pickables, dispose };
 }

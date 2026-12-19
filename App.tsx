@@ -115,6 +115,14 @@ const createPlanetarySystemBodies = (
   return { hostStar, bodies: [hostStar, ...systemPlanets] };
 };
 
+const getResponsiveZoom = (baseZoom: number): number => {
+  if (typeof window === 'undefined') return baseZoom;
+  const minDim = Math.min(window.innerWidth, window.innerHeight);
+  if (minDim >= 768) return baseZoom;
+  const scale = Math.max(0.46, Math.min(0.95, minDim / 760));
+  return Number((baseZoom * scale).toFixed(2));
+};
+
 const App: React.FC = () => {
   const initialScenario = SCENARIOS[INITIAL_SCENARIO_ID];
   const [activeScenario, setActiveScenario] = useState<ScenarioId>(INITIAL_SCENARIO_ID);
@@ -164,11 +172,11 @@ const App: React.FC = () => {
     []
   );
 
-  const [viewport, setViewport] = useState<ViewportState>({
+  const [viewport, setViewport] = useState<ViewportState>(() => ({
     offset: { x: 0, y: 0 },
-    zoom: initialScenario.zoom,
+    zoom: getResponsiveZoom(initialScenario.zoom),
     rotation: 0,
-  });
+  }));
 
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [isTrackingSelected, setIsTrackingSelected] = useState(false);
@@ -177,6 +185,7 @@ const App: React.FC = () => {
   const [centralBlackHoleName, setCentralBlackHoleName] = useState('Event Horizon');
   const [mergerBanner, setMergerBanner] = useState<string | null>(null);
   const [stellarBanner, setStellarBanner] = useState<StellarCollisionEventInfo | null>(null);
+  const [spawnBanner, setSpawnBanner] = useState<string | null>(null);
   const [selectedMwSystem, setSelectedMwSystem] = useState<MappedStarSystem | null>(null);
   const [selectedMwPlanet, setSelectedMwPlanet] = useState<MappedExoplanet | null>(null);
   const [selectedNebula, setSelectedNebula] = useState<MappedNebula | null>(null);
@@ -255,12 +264,40 @@ const App: React.FC = () => {
     handleSelectScenario(activeScenario);
   }, [activeScenario, handleSelectScenario]);
 
+  const notifyAndFrameSpawn = useCallback((label: string, pos?: Vector2) => {
+    setSpawnBanner(`Added ${label}`);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarExpanded(false);
+      if (pos) {
+        const dist = Math.hypot(pos.x, pos.y);
+        const minHalfSpan = Math.min(window.innerWidth, window.innerHeight) * 0.42;
+        if (dist > 0) {
+          const fitZoom = Math.max(0.32, Math.min(0.9, minHalfSpan / (dist * 1.18)));
+          setViewport(prev => ({
+            ...prev,
+            offset: { x: 0, y: 0 },
+            zoom: Math.min(prev.zoom, Number(fitZoom.toFixed(2))),
+          }));
+        }
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!spawnBanner) return;
+    const timer = window.setTimeout(() => setSpawnBanner(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [spawnBanner]);
+
   const handleResetCamera = useCallback(() => {
     setIsTrackingSelected(false);
     setCamera3DResetSignal(s => s + 1);
     setViewport({
       offset: { x: 0, y: 0 },
-      zoom: config.activeGalaxyId !== null ? 0.23 : SCENARIOS[activeScenario].zoom,
+      zoom:
+        config.activeGalaxyId !== null
+          ? getResponsiveZoom(0.23)
+          : getResponsiveZoom(SCENARIOS[activeScenario].zoom),
       rotation: 0,
     });
   }, [activeScenario, config.activeGalaxyId]);
@@ -443,6 +480,8 @@ const App: React.FC = () => {
     };
 
     mutateObjects(prev => [...prev, newObj]);
+    setSelectedObjectId(newObj.id);
+    notifyAndFrameSpawn('Comet', newObj.pos);
   };
 
   const handleLaunchSlingshot = () => {
@@ -465,8 +504,9 @@ const App: React.FC = () => {
 
     mutateObjects(prev => [...prev, newObj]);
     setSelectedObjectId(newObj.id);
+    notifyAndFrameSpawn('Slingshot Probe', newObj.pos);
     if (viewport.zoom > 1.4) {
-      setViewport(prev => ({ ...prev, zoom: 1.0, offset: { x: 0, y: 0 } }));
+      setViewport(prev => ({ ...prev, zoom: getResponsiveZoom(1.0), offset: { x: 0, y: 0 } }));
     }
   };
 
@@ -506,6 +546,8 @@ const App: React.FC = () => {
     };
 
     mutateObjects(prev => [...prev, newPlanet]);
+    setSelectedObjectId(newPlanet.id);
+    notifyAndFrameSpawn(preset.label, newPlanet.pos);
   };
 
   const handleAddStar = (key: StarPresetKey) => {
@@ -528,6 +570,8 @@ const App: React.FC = () => {
     };
 
     mutateObjects(prev => [...prev, newStar]);
+    setSelectedObjectId(newStar.id);
+    notifyAndFrameSpawn(preset.label, newStar.pos);
   };
 
   const handleStellarCollision = useCallback((event: StellarCollisionEventInfo) => {
@@ -553,6 +597,9 @@ const App: React.FC = () => {
     setSelectedMwPlanet(null);
     setSelectedNebula(null);
     setSelectedLandmark(null);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarExpanded(false);
+    }
     setViewport({ offset: { x: 0, y: 0 }, zoom: 0.23, rotation: 0 });
     setConfig(prev => ({ ...prev, activeGalaxyId: galaxyId, isPaused: false }));
   }, []);
@@ -666,8 +713,9 @@ const App: React.FC = () => {
 
     mutateObjects(prev => [...prev, newBh]);
     setSelectedObjectId(newBh.id);
+    notifyAndFrameSpawn(preset.label, newBh.pos);
     if (viewport.zoom > 0.95) {
-      setViewport(prev => ({ ...prev, zoom: 0.78 }));
+      setViewport(prev => ({ ...prev, zoom: getResponsiveZoom(0.78) }));
     }
   };
 
@@ -698,6 +746,7 @@ const App: React.FC = () => {
     setConfig(prev => ({ ...prev, activeGalaxyId: null, isPaused: false }));
     mutateObjects(prev => [...prev, newObj]);
     setSelectedObjectId(newObj.id);
+    notifyAndFrameSpawn(preset.label, newObj.pos);
   };
 
   const handleSpawnKilonovaBinary = () => {
@@ -734,7 +783,11 @@ const App: React.FC = () => {
     setConfig(prev => ({ ...prev, activeGalaxyId: null, isPaused: false }));
     mutateObjects(prev => [...prev, ns1, ns2]);
     setSelectedObjectId(ns1.id);
-    setViewport({ offset: { x: -180, y: 0 }, zoom: 1.15, rotation: 0 });
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarExpanded(false);
+    }
+    setSpawnBanner('Spawned GW170817 Kilonova Binary');
+    setViewport({ offset: { x: -180, y: 0 }, zoom: getResponsiveZoom(1.15), rotation: 0 });
   };
 
   const handleSpawnSystem = (key: PlanetarySystemKey, replaceExisting: boolean) => {
@@ -762,10 +815,14 @@ const App: React.FC = () => {
     // Select host star and frame camera smoothly so the full system is visible immediately
     setSelectedObjectId(hostStar.id);
     setIsTrackingSelected(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarExpanded(false);
+    }
+    setSpawnBanner(`Spawned ${system.label}`);
     setViewport(prev => ({
       ...prev,
       offset: { x: -starPos.x * 0.55, y: -starPos.y * 0.55 },
-      zoom: system.recommendedZoom,
+      zoom: getResponsiveZoom(system.recommendedZoom),
     }));
   };
 
@@ -811,6 +868,7 @@ const App: React.FC = () => {
               selectedLandmarkId={selectedLandmark?.id ?? null}
               onSelectMilkyWayTarget={handleSelectMilkyWayTarget}
               onSelectExtragalacticLandmark={setSelectedLandmark}
+              onEnterGalaxy={handleEnterGalaxy}
             />
           </Suspense>
         ) : (
@@ -847,6 +905,13 @@ const App: React.FC = () => {
         {mwBoundaryNotice && config.activeGalaxyId !== null && (
           <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none bg-amber-950/92 border border-amber-400/60 text-amber-100 px-4 py-2 rounded-xl text-[11px] font-mono shadow-2xl backdrop-blur-xl max-w-xl text-center">
             ⚑ {mwBoundaryNotice}
+          </div>
+        )}
+
+        {/* Spawn Confirmation Toast */}
+        {spawnBanner && (
+          <div className="absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none bg-emerald-950/92 border border-emerald-400/60 text-emerald-100 px-3.5 py-1.5 rounded-full text-[11px] font-mono shadow-2xl backdrop-blur-xl whitespace-nowrap">
+            ✦ {spawnBanner}
           </div>
         )}
 

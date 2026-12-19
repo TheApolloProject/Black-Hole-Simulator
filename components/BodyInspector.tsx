@@ -73,7 +73,7 @@ const BodyInspector: React.FC<BodyInspectorProps> = ({
         : 'bg-sky-500/15 text-sky-300 border-sky-500/40';
 
   return (
-    <aside className="absolute top-20 left-3 z-20 w-72 bg-slate-950/88 backdrop-blur-xl border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden pointer-events-auto">
+    <aside className="absolute top-16 sm:top-20 left-2 sm:left-3 z-20 w-[calc(100vw-1rem)] sm:w-72 max-h-[54dvh] sm:max-h-none overflow-y-auto bg-slate-950/90 backdrop-blur-xl border border-slate-700/80 rounded-xl shadow-2xl pointer-events-auto">
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between">
         <div className="flex items-center gap-2.5 min-w-0">

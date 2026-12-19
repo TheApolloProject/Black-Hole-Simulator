@@ -103,15 +103,15 @@ const PlaybackDock: React.FC<PlaybackDockProps> = ({
         </div>
       )}
 
-      {/* Subtle Active Scenario Objective Pill */}
-      <div className="pointer-events-auto bg-slate-950/75 backdrop-blur-md border border-slate-800/90 rounded-full px-3.5 py-1 text-[11px] text-slate-300 flex items-center gap-2 shadow-lg max-w-2xl">
+      {/* Subtle Active Scenario Objective Pill (hidden on small mobile screens to maximize canvas) */}
+      <div className="hidden sm:flex pointer-events-auto bg-slate-950/75 backdrop-blur-md border border-slate-800/90 rounded-full px-3.5 py-1 text-[11px] text-slate-300 items-center gap-2 shadow-lg max-w-2xl">
         <Sparkles size={12} className="text-cyan-400 shrink-0" />
         <span className="font-semibold text-white shrink-0">{scenario.title}:</span>
         <span className="truncate">{scenario.objective}</span>
       </div>
 
-      {/* Main Dock Bar */}
-      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 bg-slate-950/88 backdrop-blur-xl border border-slate-700/80 rounded-2xl px-3 py-2 shadow-2xl">
+      {/* Main Dock Bar (horizontally scrollable single row on phones, wrapped on desktop) */}
+      <div className="pointer-events-auto flex flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1.5 sm:gap-2 bg-slate-950/88 backdrop-blur-xl border border-slate-700/80 rounded-2xl px-2.5 sm:px-3 py-1.5 sm:py-2 shadow-2xl overflow-x-auto max-w-[96vw]">
         {/* Play / Pause & Time Warp Scrubbers */}
         <div className="flex items-center gap-1.5 pr-2 border-r border-slate-800">
           <button
