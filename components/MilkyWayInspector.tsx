@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Eye, Globe, Orbit, Sparkles, Telescope, X } from 'lucide-react';
+import { Compass, Eye, Globe, Moon, Orbit, Sparkles, Telescope, X } from 'lucide-react';
 import {
   MILKY_WAY_LY_PER_UNIT,
   MappedExoplanet,
@@ -11,6 +11,7 @@ import {
   ScientificGalaxyMeta,
 } from '../utils/scientificGalaxiesCatalog';
 import { MappedNebula, NebulaSpectralMode } from '../utils/nebulaCatalog';
+import { getMoonsForPlanetId } from '../utils/planetarySkyProfiles';
 
 interface MilkyWayInspectorProps {
   activeGalaxy: ScientificGalaxyMeta;
@@ -22,7 +23,11 @@ interface MilkyWayInspectorProps {
   nebulaSpectralMode: NebulaSpectralMode;
   onChangeNebulaSpectralMode: (mode: NebulaSpectralMode) => void;
   onSelectPlanet: (planet: MappedExoplanet | null) => void;
-  onVisitPlanetSky: (system: MappedStarSystem, planet: MappedExoplanet) => void;
+  onVisitPlanetSky: (
+    system: MappedStarSystem,
+    planet: MappedExoplanet,
+    moonId?: string | null
+  ) => void;
   onZoomToSystem: (system: MappedStarSystem, planetaryScale: boolean) => void;
   onZoomToNebula: (nebula: MappedNebula) => void;
   onZoomToLandmark: (landmark: ExtragalacticLandmark) => void;
@@ -434,6 +439,34 @@ const MilkyWayInspector: React.FC<MilkyWayInspectorProps> = ({
               >
                 <Eye size={14} /> Visit {selectedPlanet.name} Sky (360° Live View)
               </button>
+
+              {(() => {
+                const moons = getMoonsForPlanetId(selectedPlanet.id);
+                if (moons.length === 0) return null;
+                return (
+                  <div className="pt-1">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                      <Moon size={11} className="text-amber-300" /> Land on Moon Surface
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {moons.map(m => (
+                        <button
+                          key={m.id}
+                          onClick={() => onVisitPlanetSky(selectedSystem, selectedPlanet, m.id)}
+                          className="text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-amber-950/70 border border-amber-500/35 hover:border-amber-400/70 text-amber-100 flex items-center gap-1 transition"
+                          title={`View historical & live sky from ${m.name}’s surface`}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: m.color }}
+                          />
+                          <span>{m.shortName}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <div className="mt-3 space-y-2.5 text-xs">
