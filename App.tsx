@@ -194,6 +194,7 @@ const App: React.FC = () => {
   const [visitedPlanetSky, setVisitedPlanetSky] = useState<{
     system: MappedStarSystem;
     planet: MappedExoplanet;
+    moonId?: string | null;
   } | null>(null);
   const [sandboxSkyPlanetId, setSandboxSkyPlanetId] = useState<string | null>(null);
   const [mwBoundaryNotice, setMwBoundaryNotice] = useState<string | null>(null);
@@ -969,7 +970,9 @@ const App: React.FC = () => {
             nebulaSpectralMode={nebulaSpectralMode}
             onChangeNebulaSpectralMode={setNebulaSpectralMode}
             onSelectPlanet={setSelectedMwPlanet}
-            onVisitPlanetSky={(sys, pl) => setVisitedPlanetSky({ system: sys, planet: pl })}
+            onVisitPlanetSky={(sys, pl, moonId = null) =>
+              setVisitedPlanetSky({ system: sys, planet: pl, moonId })
+            }
             onZoomToSystem={handleJumpToMilkyWaySystem}
             onZoomToNebula={handleJumpToNebula}
             onZoomToLandmark={handleJumpToLandmark}
@@ -1065,9 +1068,10 @@ const App: React.FC = () => {
         <PlanetarySkyView
           system={visitedPlanetSky.system}
           planet={visitedPlanetSky.planet}
+          initialMoonId={visitedPlanetSky.moonId ?? null}
           onSwitchPlanet={nextPlanet => {
             setSelectedMwPlanet(nextPlanet);
-            setVisitedPlanetSky({ system: visitedPlanetSky.system, planet: nextPlanet });
+            setVisitedPlanetSky({ system: visitedPlanetSky.system, planet: nextPlanet, moonId: null });
           }}
           onExit={() => setVisitedPlanetSky(null)}
         />
